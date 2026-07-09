@@ -1,6 +1,8 @@
 # 🌸 Mika
 
-Mika is a cute, themed CLI wrapper for system package managers (`apt`, `pacman`, `snap`, `flatpak`). It brings unified app management, system service control, and GitHub installations into a terminal user interface (TUI).
+Mika is a cute, themed CLI package manager wrapper that unifies package maintenance. It simplifies managing and tracking apps installed via multiple backends (`apt`, `pacman`, `snap`, `flatpak`, and custom GitHub releases) alongside their systemd services under a single, smart tool.
+
+✨ **[View Deployed Landing Page & Docs](https://local-over.github.io/mika/)**
 
 <p align="center">
   <img src="landing/logo.png" alt="Mika Logo" width="200"/>
@@ -8,13 +10,13 @@ Mika is a cute, themed CLI wrapper for system package managers (`apt`, `pacman`,
 
 ## ✨ Features
 
+- **Unified Maintenance**: Keeps track of apps installed from all backends (apt, pacman, snap, flatpak, GitHub binaries) in a clean local database.
+- **Service Management**: Control, restart, enable, or disable systemd services associated with your installed apps directly from the same interface.
 - **TUI Menu**: Side-by-side retro pixel-art mascot avatar.
-- **Unified Search**: Search and install packages across `apt`, `pacman`, `snap`, and `flatpak` simultaneously.
-- **App Tracker**: Database tracking only what you install via Mika (no system clutter).
-- **Tool Installer**: Install/enable `flatpak`, `snap`, `wine`, and `yay` directly from the TUI settings.
-- **GitHub releases**: Search and install binaries/AppImages directly from GitHub.
-- **Service manager**: Enable, disable, start, and stop systemd units.
-- **Logs**: Messy logs are redirected to background log files.
+- **Unified Search**: Search and install packages across all active backends simultaneously.
+- **Tool Installer**: Configure/install `flatpak`, `snap`, `wine`, and `yay` directly from settings.
+- **GitHub Releases**: Search repositories and download binaries/AppImages to your system.
+- **Silent Logs**: Keeps terminal output clean by redirecting install logs to the background.
 
 ## 🚀 Installation
 
