@@ -22,7 +22,7 @@ C_BX="\033[38;5;183m"
 
 clear
 echo -e "${C_BX}╭────────────────────────────────────────╮${C_R}"
-echo -e "${C_BX}│${C_R}         ${C_P}${C_B}🌸  M I K A   I N S T A L L E R${C_R}       ${C_BX}│${C_R}"
+echo -e "${C_BX}│${C_R}         ${C_P}${C_B}*  M I K A   I N S T A L L E R${C_R}       ${C_BX}│${C_R}"
 echo -e "${C_BX}│${C_R}     ${C_M}The cute & themed package manager${C_R}    ${C_BX}│${C_R}"
 echo -e "${C_BX}│${C_R}        github.com/local-over/mika        ${C_BX}│${C_R}"
 echo -e "${C_BX}╰────────────────────────────────────────╯${C_R}"
@@ -96,11 +96,11 @@ fi
 
 # Path checking
 if [[ ":$PATH:" != *":$INSTALL_BIN:"* ]]; then
-    echo -e "  ${C_W}⚠️  Warning:${C_R} ${C_B}${INSTALL_BIN}${C_R} is not in your \$PATH!"
+    echo -e "  ${C_W}[!] Warning:${C_R} ${C_B}${INSTALL_BIN}${C_R} is not in your \$PATH!"
     echo -e "  Add this line to your ${C_A}~/.bashrc${C_R} or ${C_A}~/.zshrc${C_R}:"
     echo -e "  ${C_S}export PATH=\"\$HOME/.local/bin:\$PATH\"${C_R}"
     echo ""
 fi
 
-echo -e "  ${C_P}${C_B}🌸 Setup completed! Run 'mika' to start!${C_R}"
+echo -e "  ${C_P}${C_B}* Setup completed! Run 'mika' to start!${C_R}"
 echo ""

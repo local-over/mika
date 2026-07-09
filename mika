@@ -35,14 +35,14 @@ declare -A THEME_NAMES=(
     [8]="minimal"
 )
 declare -A THEME_LABELS=(
-    [sakura]="🌸 Sakura"
-    [nord]="❄️  Nord"
-    [catppuccin]="🐱 Catppuccin"
-    [dracula]="🧛 Dracula"
-    [gruvbox]="🍂 Gruvbox"
-    [tokyonight]="🌃 Tokyo Night"
-    [rosepine]="🌹 Rosé Pine"
-    [minimal]="◻️  Minimal"
+    [sakura]="[o] Sakura"
+    [nord]="[*] Nord"
+    [catppuccin]="[~] Catppuccin"
+    [dracula]="[+] Dracula"
+    [gruvbox]="[x] Gruvbox"
+    [tokyonight]="[#] Tokyo Night"
+    [rosepine]="[@] Rosé Pine"
+    [minimal]="[-] Minimal"
 )
 # PRIMARY SEC ACCENT OK WARN ERR TEXT MUTED BOX STAR BG_SEL
 declare -A THEME_DATA=(
