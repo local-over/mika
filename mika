@@ -151,13 +151,10 @@ draw_avatar() {
         return
     fi
 
-    # Render actual logo.png using chafa if installed
+    # Render actual logo.png using chafa if installed (direct execution preserves raw sixel/kitty graphics output)
     if [[ -f "$MIKA_DIR/logo.png" ]] && command -v chafa &>/dev/null; then
-        local r=$start_r
-        while IFS= read -r line; do
-            put "$r" "$start_c" "$line"
-            ((r++))
-        done < <(chafa --size 16x11 "$MIKA_DIR/logo.png" 2>/dev/null)
+        tput cup $((start_r - 1)) $((start_c - 1))
+        chafa --size 16x11 "$MIKA_DIR/logo.png" 2>/dev/null
         return
     fi
 
