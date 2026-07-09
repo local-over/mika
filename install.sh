@@ -37,7 +37,7 @@ if [ -f "./mika" ]; then
     cp "./mika" "$INSTALL_BIN/mika"
 else
     # Grab from github if run as a remote script
-    curl -sL "https://raw.githubusercontent.com/local-over/mika/main/mika" -o "$INSTALL_BIN/mika"
+    curl -sL "https://raw.githubusercontent.com/local-over/mika/master/mika" -o "$INSTALL_BIN/mika"
 fi
 chmod +x "$INSTALL_BIN/mika"
 echo -e "  ${C_OK}✓ Successfully installed Mika!${C_R}"
