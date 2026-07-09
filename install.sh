@@ -35,18 +35,19 @@ mkdir -p "$INSTALL_BIN" 2>/dev/null
 # Check if already installed
 if [ -f "$INSTALL_BIN/mika" ]; then
     echo -e "  ${C_W}[!] Mika is already installed on your system!${C_R}"
-    echo -e "  What would you like to do?"
-    echo -e "    ${C_A}1)${C_R} Quit"
-    echo -e "    ${C_A}2)${C_R} Repair / Reinstall (keep settings & logs)"
-    echo -e "    ${C_A}3)${C_R} Clean Reinstall (delete all saved configurations, themes & logs)"
+    echo -e "  ${C_BX}╭───────────────────────────────────────────────────╮${C_R}"
+    echo -e "  ${C_BX}│${C_R}  ${C_A}1)${C_R} ${C_T}Quit${C_R}                                         ${C_BX}│${C_R}"
+    echo -e "  ${C_BX}│${C_R}  ${C_A}2)${C_R} ${C_T}Repair / Reinstall (keep settings & db)${C_R}     ${C_BX}│${C_R}"
+    echo -e "  ${C_BX}│${C_R}  ${C_A}3)${C_R} ${C_T}Clean Reinstall (delete database & themes)${C_R}  ${C_BX}│${C_R}"
+    echo -e "  ${C_BX}╰───────────────────────────────────────────────────╯${C_R}"
     echo ""
-    read -p "  Select an option (1-3): " choice
+    read -p "  Select an option (1-3): " choice < /dev/tty
     case "$choice" in
         2)
-            echo -e "\n  Repairing installation..."
+            echo -e "\n  ${C_P}*${C_R} Repairing installation..."
             ;;
         3)
-            echo -e "\n  Performing clean reinstall (removing ~/.mika)..."
+            echo -e "\n  ${C_E}*${C_R} Wiping all configurations (~/.mika)..."
             rm -rf "$HOME/.mika"
             ;;
         *)
@@ -92,7 +93,7 @@ if [ $HAS_SNAP -eq 0 ] || [ $HAS_FLATPAK -eq 0 ] || [ $HAS_WINE -eq 0 ]; then
     echo ""
 
     if [ $HAS_FLATPAK -eq 0 ]; then
-        read -p "  Install Flatpak? (y/N): " choice
+        read -p "  Install Flatpak? (y/N): " choice < /dev/tty
         if [[ "$choice" =~ ^[Yy]$ ]]; then
             echo -e "  Installing Flatpak..."
             if [ $HAS_APT -eq 1 ]; then
@@ -104,7 +105,7 @@ if [ $HAS_SNAP -eq 0 ] || [ $HAS_FLATPAK -eq 0 ] || [ $HAS_WINE -eq 0 ]; then
     fi
 
     if [ $HAS_SNAP -eq 0 ] && [ $HAS_APT -eq 1 ]; then
-        read -p "  Install Snap (snapd)? (y/N): " choice
+        read -p "  Install Snap (snapd)? (y/N): " choice < /dev/tty
         if [[ "$choice" =~ ^[Yy]$ ]]; then
             echo -e "  Installing Snap..."
             sudo apt update && sudo apt install -y snapd
@@ -112,7 +113,7 @@ if [ $HAS_SNAP -eq 0 ] || [ $HAS_FLATPAK -eq 0 ] || [ $HAS_WINE -eq 0 ]; then
     fi
 
     if [ $HAS_WINE -eq 0 ]; then
-        read -p "  Install Wine emulator? (y/N): " choice
+        read -p "  Install Wine emulator? (y/N): " choice < /dev/tty
         if [[ "$choice" =~ ^[Yy]$ ]]; then
             echo -e "  Installing Wine..."
             if [ $HAS_APT -eq 1 ]; then
