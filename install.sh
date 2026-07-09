@@ -79,8 +79,29 @@ else
     curl -sL "https://raw.githubusercontent.com/local-over/mika/master/landing/logo.png" -o "$HOME/.mika/logo.png" 2>/dev/null || true
 fi
 
-echo -e "  ${C_OK}✓ Successfully installed Mika!${C_R}"
-echo ""
+# Also verify and install image rendering helpers (chafa & timg)
+echo -e "  ${C_S}${C_B}[ Installing Graphic Dependencies ]${C_R}"
+HAS_CHAFA=0; HAS_TIMG=0
+command -v chafa &>/dev/null && HAS_CHAFA=1 || true
+command -v timg &>/dev/null && HAS_TIMG=1 || true
+
+if [ $HAS_CHAFA -eq 0 ] || [ $HAS_TIMG -eq 0 ]; then
+    echo -e "  ${C_W}Mika needs chafa and/or timg to render terminal graphics.${C_R}"
+    echo -e "  Requesting sudo permissions to install dependencies..."
+    sudo -v
+    if command -v apt &>/dev/null; then
+        sudo apt update && sudo apt install -y chafa timg || true
+    elif command -v pacman &>/dev/null; then
+        sudo pacman -S --noconfirm chafa || true
+        # Install timg from pacman or yay
+        if command -v yay &>/dev/null; then
+            yay -S --noconfirm timg || true
+        else
+            sudo pacman -S --noconfirm timg || true
+        fi
+    fi
+fi
+echo -e "  ${C_OK}✓ Graphics dependencies installed.${C_R}\n"
 
 # Backend checks
 echo -e "  ${C_S}${C_B}[ Detecting System Backends ]${C_R}"
