@@ -32,6 +32,30 @@ echo ""
 INSTALL_BIN="$HOME/.local/bin"
 mkdir -p "$INSTALL_BIN" 2>/dev/null
 
+# Check if already installed
+if [ -f "$INSTALL_BIN/mika" ]; then
+    echo -e "  ${C_W}[!] Mika is already installed on your system!${C_R}"
+    echo -e "  What would you like to do?"
+    echo -e "    ${C_A}1)${C_R} Quit"
+    echo -e "    ${C_A}2)${C_R} Repair / Reinstall (keep settings & logs)"
+    echo -e "    ${C_A}3)${C_R} Clean Reinstall (delete all saved configurations, themes & logs)"
+    echo ""
+    read -p "  Select an option (1-3): " choice
+    case "$choice" in
+        2)
+            echo -e "\n  Repairing installation..."
+            ;;
+        3)
+            echo -e "\n  Performing clean reinstall (removing ~/.mika)..."
+            rm -rf "$HOME/.mika"
+            ;;
+        *)
+            echo -e "\n  Quitting installer. Bye!"
+            exit 0
+            ;;
+    esac
+fi
+
 echo -e "  ${C_P}*${C_R} Copying Mika executable to ${C_B}${INSTALL_BIN}/mika${C_R}..."
 if [ -f "./mika" ]; then
     cp "./mika" "$INSTALL_BIN/mika"
@@ -40,6 +64,13 @@ else
     curl -sL "https://raw.githubusercontent.com/local-over/mika/master/mika" -o "$INSTALL_BIN/mika"
 fi
 chmod +x "$INSTALL_BIN/mika"
+
+# Also copy themes if installing from local directory
+if [ -d "./themes" ]; then
+    mkdir -p "$HOME/.mika/themes"
+    cp -r ./themes/* "$HOME/.mika/themes/" 2>/dev/null || true
+fi
+
 echo -e "  ${C_OK}✓ Successfully installed Mika!${C_R}"
 echo ""
 
