@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mika - The Pixel-Art Package Manager</title>
+    <meta name="description" content="Mika is a beautiful, themed TUI wrapper for apt, pacman, snap, and flatpak.">
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Outfit:wght@300;500;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="bg-effects">
+        <div class="blob blob-1"></div>
+        <div class="blob blob-2"></div>
+        <div class="sparkles" id="sparkles"></div>
+    </div>
+    
+    <nav>
+        <div class="nav-inner">
+            <h1 class="logo-pixel">🌸 MIKA</h1>
+            <div class="nav-links">
+                <a href="#features">Features</a>
+                <a href="#themes">Themes</a>
+                <a href="#docs">Documentation</a>
+                <a href="https://github.com/local-over/mika" class="gh-btn" target="_blank">⭐ GitHub</a>
+            </div>
+        </div>
+    </nav>
+
+    <main>
+        <section class="hero">
+            <div class="hero-left">
+                <div class="badge-pixel">MASCOT LOGO COMPLETED</div>
+                <h1 class="pixel-heading">YOUR PACKAGES.<br><span class="gradient-text">MADE RETRO.</span></h1>
+                <p class="hero-desc">Mika wraps <strong>apt, pacman, snap & flatpak</strong> into one adorable retro CLI. Complete with customizable themes, live search tracking, and custom pixel-art renderings.</p>
+                
+                <div class="install-box">
+                    <span class="prompt-char">$</span>
+                    <code id="cmd">curl -sL https://raw.githubusercontent.com/local-over/mika/main/install.sh | bash</code>
+                    <button class="copy-btn" onclick="copyCmd()">
+                        <span class="copy-icon">📋</span>
+                        <span class="copy-text">Copy</span>
+                    </button>
+                </div>
+            </div>
+            
+            <div class="hero-right">
+                <div class="pixel-frame">
+                    <img src="logo.png" alt="Mika Chibi Logo" class="chibi-mascot">
+                </div>
+            </div>
+        </section>
+
+        <!-- Features -->
+        <section id="features" class="features">
+            <h2 class="section-title pixel-heading-sm">KEY FEATURES</h2>
+            <div class="features-grid">
+                <div class="feature-card glass">
+                    <div class="feature-icon">👾</div>
+                    <h3>TUI Pixel Art</h3>
+                    <p>Features a custom side-by-side retro pixel-art avatar directly inside your terminal window menu.</p>
+                </div>
+                <div class="feature-card glass">
+                    <div class="feature-icon">🛡️</div>
+                    <h3>Active DB Tracking</h3>
+                    <p>Clean database that tracks only what you install via Mika, keeping your settings clutter-free.</p>
+                </div>
+                <div class="feature-card glass">
+                    <div class="feature-icon">🔌</div>
+                    <h3>Backend Setup</h3>
+                    <p>In-settings manager that detects and lets you install Flatpak, Snap, Wine, and Yay directly.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Documentation Explorer -->
+        <section id="docs" class="docs-section">
+            <h2 class="section-title pixel-heading-sm">DOCUMENTATION</h2>
+            <div class="docs-container glass">
+                <div class="docs-sidebar">
+                    <button class="doc-tab active" onclick="switchDoc('getting-started')">🚀 Getting Started</button>
+                    <button class="doc-tab" onclick="switchDoc('cli-usage')">⌨️ CLI Reference</button>
+                    <button class="doc-tab" onclick="switchDoc('backends')">⚙️ Backends</button>
+                    <button class="doc-tab" onclick="switchDoc('theming')">🎨 Theming Guide</button>
+                </div>
+                <div class="docs-content">
+                    <div id="getting-started" class="doc-pane active">
+                        <h2>Getting Started</h2>
+                        <hr>
+                        <p>Install Mika with a single command to your system PATH:</p>
+                        <pre><code>curl -sL https://raw.githubusercontent.com/local-over/mika/main/install.sh | bash</code></pre>
+                        <p>Launch the interactive terminal user interface directly by running:</p>
+                        <pre><code>mika</code></pre>
+                    </div>
+                    <div id="cli-usage" class="doc-pane">
+                        <h2>CLI Reference</h2>
+                        <hr>
+                        <ul>
+                            <li><strong>mika</strong>: Open interactive menu</li>
+                            <li><strong>mika &lt;query&gt;</strong>: Fast search & select across backends</li>
+                            <li><strong>mika install &lt;package&gt;</strong>: Fast install helper</li>
+                            <li><strong>mika remove &lt;package&gt;</strong>: Uninstall helper</li>
+                            <li><strong>mika github &lt;user/repo&gt;</strong>: Fetch and install from GitHub release</li>
+                            <li><strong>mika services</strong>: Manage systemd units</li>
+                            <li><strong>mika logs</strong>: View installation output log</li>
+                        </ul>
+                    </div>
+                    <div id="backends" class="doc-pane">
+                        <h2>Backends</h2>
+                        <hr>
+                        <p>Mika auto-detects and integrates with the following backends:</p>
+                        <ul>
+                            <li><strong>APT</strong>: Debian/Ubuntu native package manager</li>
+                            <li><strong>Pacman / Yay</strong>: Arch Linux package managers & AUR helper</li>
+                            <li><strong>Snap</strong>: Canonical's sandboxed app packages</li>
+                            <li><strong>Flatpak</strong>: Universal Linux application system</li>
+                            <li><strong>Wine</strong>: Run Windows apps and helpers directly</li>
+                        </ul>
+                    </div>
+                    <div id="theming" class="doc-pane">
+                        <h2>Theming Guide</h2>
+                        <hr>
+                        <p>Mika themes are shell files loaded at runtime. Make your custom layout in <code>~/.mika/themes/mytheme.conf</code>:</p>
+                        <pre><code>THEME_NAME="mytheme"
+T_PRIMARY="218"
+T_SECONDARY="183"
+T_ACCENT="117"
+...</code></pre>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Themes -->
+        <section id="themes" class="themes-section">
+            <h2 class="section-title pixel-heading-sm">PALETTES</h2>
+            <div class="theme-cards">
+                <div class="theme-card" style="--theme-primary: #ffb3c6;">
+                    <div class="theme-name">🌸 Sakura</div>
+                </div>
+                <div class="theme-card" style="--theme-primary: #88c0d0;">
+                    <div class="theme-name">❄️ Nord</div>
+                </div>
+                <div class="theme-card" style="--theme-primary: #cba6f7;">
+                    <div class="theme-name">🐱 Catppuccin</div>
+                </div>
+                <div class="theme-card" style="--theme-primary: #bd93f9;">
+                    <div class="theme-name">🧛 Dracula</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Support -->
+        <section class="support-section glass">
+            <h2>💖 Support the Dare Project</h2>
+            <p>Mika is built by <a href="https://github.com/local-over" target="_blank">Hassan Elkady</a>. Consider supporting the project:</p>
+            <div class="donate-box">
+                <strong>USDT (TON Network):</strong>
+                <code>UQBEJwLa4EGPRmUKw4O1i9d_JjJGmjkJ2myqR5lborzgceT-</code>
+            </div>
+        </section>
+    </main>
+
+    <footer>
+        <p>Made with 💖 by the <a href="https://github.com/local-over" target="_blank">Dare Project Team</a></p>
+    </footer>
+
+    <script>
+        function copyCmd() {
+            const cmd = document.getElementById('cmd').innerText;
+            navigator.clipboard.writeText(cmd).then(() => {
+                const btn = document.querySelector('.copy-text');
+                btn.innerText = 'Copied!';
+                setTimeout(() => btn.innerText = 'Copy', 2000);
+            });
+        }
+
+        function switchDoc(id) {
+            document.querySelectorAll('.doc-tab').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.doc-pane').forEach(pane => pane.classList.remove('active'));
+            
+            event.target.classList.add('active');
+            document.getElementById(id).classList.add('active');
+        }
+
+        // Sparkle effect
+        function createSparkle() {
+            const el = document.createElement('div');
+            el.className = 'sparkle';
+            el.style.left = Math.random() * 100 + '%';
+            el.style.top = Math.random() * 100 + '%';
+            el.style.animationDelay = Math.random() * 3 + 's';
+            el.style.animationDuration = (2 + Math.random() * 3) + 's';
+            el.innerText = ['✦', '·', '✧'][Math.floor(Math.random() * 3)];
+            document.getElementById('sparkles').appendChild(el);
+        }
+        for (let i = 0; i < 20; i++) createSparkle();
+    </script>
+</body>
+</html>

@@ -1,0 +1,518 @@
+:root {
+    --primary: #ffb3c6;
+    --secondary: #dbb4f3;
+    --accent: #87ceeb;
+    --bg: #0a0e1a;
+    --surface: rgba(255, 255, 255, 0.04);
+    --surface-border: rgba(255, 255, 255, 0.08);
+    --text: #edf2f4;
+    --muted: #8d99ae;
+    --pink-glow: rgba(255, 179, 198, 0.15);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+    font-family: 'Outfit', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow-x: hidden;
+    line-height: 1.6;
+}
+
+/* ── Background Blobs ───────────────────── */
+
+.bg-effects {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.blob {
+    position: absolute;
+    filter: blur(120px);
+    border-radius: 50%;
+    opacity: 0.45;
+}
+
+.blob-1 {
+    top: -15%;
+    left: -10%;
+    width: 45vw;
+    height: 45vw;
+    background: radial-gradient(circle, var(--primary) 0%, transparent 70%);
+}
+
+.blob-2 {
+    bottom: -20%;
+    right: -10%;
+    width: 50vw;
+    height: 50vw;
+    background: radial-gradient(circle, #7b2cbf 0%, transparent 70%);
+}
+
+.sparkles {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+}
+
+.sparkle {
+    position: absolute;
+    color: rgba(255, 255, 255, 0.3);
+    font-size: 0.8rem;
+    animation: twinkle 4s infinite ease-in-out;
+}
+
+@keyframes twinkle {
+    0%, 100% { opacity: 0; transform: scale(0.5); }
+    50% { opacity: 1; transform: scale(1); }
+}
+
+/* ── Glassmorphism ─────────────────────── */
+
+.glass {
+    background: var(--surface);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 2px solid var(--surface-border);
+    border-radius: 12px;
+}
+
+/* ── Typography & Pixel Headings ───────── */
+
+.logo-pixel {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 1.4rem;
+    color: var(--primary);
+    text-shadow: 0 0 15px var(--pink-glow);
+}
+
+.pixel-heading {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 2.2rem;
+    line-height: 1.4;
+    margin-bottom: 1.5rem;
+    color: var(--text);
+}
+
+.pixel-heading-sm {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 1.4rem;
+    margin-bottom: 2rem;
+    text-align: center;
+    color: var(--primary);
+}
+
+.gradient-text {
+    background: linear-gradient(135deg, var(--primary), var(--secondary), var(--accent));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+/* ── Navigation ─────────────────────────── */
+
+nav {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 100;
+    padding: 1.2rem 5%;
+    background: rgba(10, 14, 26, 0.85);
+    backdrop-filter: blur(12px);
+    border-bottom: 2px solid var(--surface-border);
+}
+
+.nav-inner {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.nav-links {
+    display: flex;
+    gap: 2rem;
+    align-items: center;
+}
+
+.nav-links a {
+    color: var(--muted);
+    text-decoration: none;
+    font-weight: 500;
+    transition: color 0.2s;
+}
+
+.nav-links a:hover { color: var(--text); }
+
+.gh-btn {
+    border: 2px solid var(--primary) !important;
+    padding: 0.5rem 1.2rem !important;
+    border-radius: 6px !important;
+    color: var(--primary) !important;
+    font-weight: 700 !important;
+    font-family: 'Press Start 2P', monospace;
+    font-size: 0.65rem;
+    transition: all 0.2s !important;
+}
+
+.gh-btn:hover {
+    background: rgba(255, 179, 198, 0.1) !important;
+    color: var(--text) !important;
+}
+
+/* ── Hero ────────────────────────────────── */
+
+.hero {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 10rem 5% 4rem;
+    display: flex;
+    align-items: center;
+    gap: 4rem;
+    min-height: 90vh;
+}
+
+.hero-left { flex: 1.2; }
+.hero-right { flex: 0.8; display: flex; justify-content: center; }
+
+.badge-pixel {
+    display: inline-block;
+    border: 2px solid var(--primary);
+    padding: 0.4rem 1rem;
+    border-radius: 4px;
+    font-size: 0.65rem;
+    font-family: 'Press Start 2P', monospace;
+    color: var(--primary);
+    margin-bottom: 1.5rem;
+}
+
+.hero-desc {
+    font-size: 1.2rem;
+    color: var(--muted);
+    margin-bottom: 2rem;
+}
+
+/* ── Install Box ─────────────────────────── */
+
+.install-box {
+    display: flex;
+    align-items: center;
+    background: rgba(0, 0, 0, 0.5);
+    border: 2px solid var(--surface-border);
+    padding: 0.8rem 1.2rem;
+    border-radius: 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85rem;
+}
+
+.prompt-char {
+    color: var(--primary);
+    margin-right: 0.8rem;
+    user-select: none;
+    font-weight: 700;
+}
+
+.install-box code {
+    color: #a9def9;
+    flex: 1;
+    white-space: nowrap;
+    overflow-x: auto;
+}
+
+.copy-btn {
+    background: var(--surface);
+    border: 2px solid var(--surface-border);
+    color: var(--text);
+    padding: 0.4rem 0.8rem;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: 'Outfit', sans-serif;
+    font-weight: 500;
+    transition: all 0.2s;
+    margin-left: 0.5rem;
+}
+
+.copy-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+/* ── Logo Frame ─────────────────────────── */
+
+.pixel-frame {
+    border: 4px solid var(--surface-border);
+    border-radius: 12px;
+    padding: 1rem;
+    background: #111524;
+    box-shadow: 0 0 35px var(--pink-glow);
+}
+
+.chibi-mascot {
+    width: 280px;
+    height: 280px;
+    display: block;
+    image-rendering: pixelated;
+}
+
+/* ── Features ────────────────────────────── */
+
+.features {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 6rem 5%;
+}
+
+.features-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1.5rem;
+}
+
+.feature-card {
+    padding: 2.2rem;
+}
+
+.feature-icon {
+    font-size: 2.5rem;
+    margin-bottom: 1rem;
+}
+
+.feature-card h3 {
+    color: var(--primary);
+    font-size: 1.4rem;
+    margin-bottom: 0.5rem;
+    font-family: 'Press Start 2P', monospace;
+    font-size: 0.8rem;
+}
+
+.feature-card p {
+    color: var(--muted);
+    font-size: 0.95rem;
+}
+
+/* ── Documentation Explorer ──────────────── */
+
+.docs-section {
+    max-width: 1200px;
+    margin: 4rem auto;
+    padding: 0 5%;
+}
+
+.docs-container {
+    display: flex;
+    min-height: 380px;
+    overflow: hidden;
+}
+
+.docs-sidebar {
+    width: 250px;
+    border-right: 2px solid var(--surface-border);
+    padding: 1.5rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+
+.doc-tab {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    font-family: 'Outfit', sans-serif;
+    font-size: 1rem;
+    text-align: left;
+    padding: 0.8rem 1rem;
+    cursor: pointer;
+    border-radius: 6px;
+    transition: all 0.2s;
+}
+
+.doc-tab:hover, .doc-tab.active {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.doc-tab.active {
+    border-left: 3px solid var(--primary);
+}
+
+.docs-content {
+    flex: 1;
+    padding: 2.5rem;
+}
+
+.doc-pane {
+    display: none;
+}
+
+.doc-pane.active {
+    display: block;
+}
+
+.doc-pane h2 {
+    color: var(--primary);
+    margin-bottom: 1rem;
+    font-family: 'Press Start 2P', monospace;
+    font-size: 1rem;
+}
+
+.doc-pane hr {
+    border: 0;
+    height: 2px;
+    background: var(--surface-border);
+    margin-bottom: 1.5rem;
+}
+
+.doc-pane p {
+    margin-bottom: 1.2rem;
+    color: var(--muted);
+}
+
+.doc-pane ul {
+    margin-left: 1.5rem;
+    margin-bottom: 1.2rem;
+    color: var(--muted);
+}
+
+.doc-pane li {
+    margin-bottom: 0.5rem;
+}
+
+.doc-pane pre {
+    background: rgba(0, 0, 0, 0.4);
+    padding: 1rem;
+    border-radius: 6px;
+    border: 1px solid var(--surface-border);
+    margin-bottom: 1.2rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85rem;
+    overflow-x: auto;
+}
+
+.doc-pane code {
+    color: var(--accent);
+}
+
+/* ── Themes ──────────────────────────────── */
+
+.themes-section {
+    max-width: 1200px;
+    margin: 4rem auto;
+    padding: 0 5%;
+}
+
+.theme-cards {
+    display: flex;
+    justify-content: center;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+}
+
+.theme-card {
+    background: var(--surface);
+    border: 2px solid var(--surface-border);
+    border-radius: 8px;
+    padding: 1.5rem;
+    width: 200px;
+    text-align: center;
+    border-color: var(--theme-primary);
+}
+
+.theme-name {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 0.75rem;
+    color: var(--theme-primary);
+}
+
+/* ── Support ─────────────────────────────── */
+
+.support-section {
+    max-width: 800px;
+    margin: 6rem auto;
+    padding: 3rem 2rem;
+    text-align: center;
+}
+
+.support-section h2 {
+    color: var(--primary);
+    font-size: 2rem;
+    margin-bottom: 1rem;
+}
+
+.support-section p {
+    color: var(--muted);
+    margin-bottom: 2rem;
+}
+
+.support-section a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.support-section a:hover { text-decoration: underline; }
+
+.donate-box {
+    display: inline-block;
+    background: rgba(0, 0, 0, 0.3);
+    border: 2px solid var(--primary);
+    padding: 1rem 1.5rem;
+    border-radius: 8px;
+    font-family: 'JetBrains Mono', monospace;
+}
+
+.donate-box code {
+    color: #a9def9;
+    display: block;
+    margin-top: 0.5rem;
+    word-break: break-all;
+}
+
+/* ── Footer ──────────────────────────────── */
+
+footer {
+    text-align: center;
+    padding: 3rem;
+    color: var(--muted);
+    border-top: 2px solid var(--surface-border);
+    font-size: 0.9rem;
+}
+
+footer a {
+    color: var(--primary);
+    text-decoration: none;
+}
+
+/* ── Responsive ──────────────────────────── */
+
+@media (max-width: 900px) {
+    .hero {
+        flex-direction: column;
+        text-align: center;
+        padding-top: 7rem;
+    }
+    
+    .pixel-heading {
+        font-size: 1.4rem;
+    }
+    
+    .docs-container {
+        flex-direction: column;
+    }
+    
+    .docs-sidebar {
+        width: 100%;
+        border-right: none;
+        border-bottom: 2px solid var(--surface-border);
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 1rem;
+    }
+    
+    .doc-tab {
+        white-space: nowrap;
+    }
+}
