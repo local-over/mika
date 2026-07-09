@@ -223,6 +223,12 @@ nav {
     flex: 1;
     white-space: nowrap;
     overflow-x: auto;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+.install-box code::-webkit-scrollbar {
+    display: none;
 }
 
 .copy-btn {
