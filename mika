@@ -1,0 +1,1337 @@
+#!/usr/bin/env bash
+# ──────────────────────────────────────────
+#  M I K A  —  Package Manager  v1.1
+#  github.com/local-over/mika
+# ──────────────────────────────────────────
+# A clean, themed, terminal-native package
+# manager that wraps apt · pacman · snap ·
+# flatpak · github into one interface.
+#
+
+VERSION="1.1.0"
+MIKA_DIR="${MIKA_DIR:-$HOME/.mika}"
+MIKA_LOGS="$MIKA_DIR/logs"
+MIKA_CONF="$MIKA_DIR/config"
+MIKA_DB="$MIKA_DIR/installed_db"
+LOG_FILE=""
+
+mkdir -p "$MIKA_LOGS" 2>/dev/null
+touch "$MIKA_DB" 2>/dev/null
+
+# ═══════════════════════════════════════════
+#  Themes  (real palettes)
+# ═══════════════════════════════════════════
+# Colors are 256-color codes.
+# Format: PRIMARY SECONDARY ACCENT SUCCESS WARN ERROR TEXT MUTED BOX STAR BG_SEL
+
+declare -A THEME_NAMES=(
+    [1]="sakura"
+    [2]="nord"
+    [3]="catppuccin"
+    [4]="dracula"
+    [5]="gruvbox"
+    [6]="tokyonight"
+    [7]="rosepine"
+    [8]="minimal"
+)
+declare -A THEME_LABELS=(
+    [sakura]="🌸 Sakura"
+    [nord]="❄️  Nord"
+    [catppuccin]="🐱 Catppuccin"
+    [dracula]="🧛 Dracula"
+    [gruvbox]="🍂 Gruvbox"
+    [tokyonight]="🌃 Tokyo Night"
+    [rosepine]="🌹 Rosé Pine"
+    [minimal]="◻️  Minimal"
+)
+# PRIMARY SEC ACCENT OK WARN ERR TEXT MUTED BOX STAR BG_SEL
+declare -A THEME_DATA=(
+    [sakura]="218 183 117 120 222 210 255 244 183 228 236"
+    [nord]="110 109 73 108 186 131 255 245 110 186 237"
+    [catppuccin]="183 147 111 151 223 211 255 245 183 222 237"
+    [dracula]="141 212 84 84 228 203 255 248 141 228 236"
+    [gruvbox]="208 214 108 142 214 167 223 245 208 214 237"
+    [tokyonight]="111 141 117 149 179 204 255 245 111 179 237"
+    [rosepine]="211 216 175 116 216 204 255 245 183 216 237"
+    [minimal]="255 250 246 76 220 196 255 244 240 255 236"
+)
+
+CURRENT_THEME="sakura"
+
+apply_theme() {
+    local data="${THEME_DATA[$1]}"
+    [[ -z "$data" ]] && data="${THEME_DATA[sakura]}"
+    CURRENT_THEME="$1"
+    read -r T_P T_S T_A T_OK T_W T_E T_T T_M T_BX T_ST T_BG <<< "$data"
+    C_R="\033[0m"
+    C_B="\033[1m"
+    C_D="\033[2m"
+    C_P="\033[38;5;${T_P}m"
+    C_S="\033[38;5;${T_S}m"
+    C_A="\033[38;5;${T_A}m"
+    C_OK="\033[38;5;${T_OK}m"
+    C_W="\033[38;5;${T_W}m"
+    C_E="\033[38;5;${T_E}m"
+    C_T="\033[38;5;${T_T}m"
+    C_M="\033[38;5;${T_M}m"
+    C_BX="\033[38;5;${T_BX}m"
+    C_ST="\033[38;5;${T_ST}m"
+    C_BG="\033[48;5;${T_BG}m"
+}
+
+load_saved_theme() {
+    if [[ -f "$MIKA_CONF" ]]; then
+        local saved
+        saved=$(grep '^theme=' "$MIKA_CONF" 2>/dev/null | cut -d= -f2)
+        [[ -n "$saved" && -n "${THEME_DATA[$saved]+x}" ]] && CURRENT_THEME="$saved"
+    fi
+    apply_theme "$CURRENT_THEME"
+}
+
+save_theme() { echo "theme=$1" > "$MIKA_CONF"; }
+
+# ═══════════════════════════════════════════
+#  Terminal Management
+# ═══════════════════════════════════════════
+
+ROWS=24
+COLS=80
+ALT_SCREEN=0
+
+get_size() {
+    ROWS=$(tput lines 2>/dev/null || echo 24)
+    COLS=$(tput cols  2>/dev/null || echo 80)
+}
+
+enter_alt() {
+    tput smcup 2>/dev/null
+    ALT_SCREEN=1
+    tput civis 2>/dev/null
+    printf '\033[?25l'
+    get_size
+}
+
+leave_alt() {
+    tput cnorm 2>/dev/null
+    printf '\033[?25h'
+    [[ $ALT_SCREEN -eq 1 ]] && tput rmcup 2>/dev/null
+    ALT_SCREEN=0
+}
+
+cleanup() {
+    leave_alt
+    stty echo 2>/dev/null
+}
+trap cleanup EXIT INT TERM
+
+cls() { printf '\033[2J\033[H'; }
+
+# ═══════════════════════════════════════════
+#  Drawing Primitives
+# ═══════════════════════════════════════════
+
+at() { printf '\033[%d;%dH' "$1" "$2"; }
+
+strip() { echo -e "$1" | sed 's/\x1b\[[0-9;]*m//g'; }
+
+put() {
+    local r=$1 c=$2; shift 2
+    at "$r" "$c"
+    echo -ne "$@"
+}
+
+ctr() {
+    local r=$1; shift
+    local text="$*"
+    local plain
+    plain=$(strip "$text")
+    local c=$(( (COLS - ${#plain}) / 2 ))
+    (( c < 0 )) && c=0
+    put "$r" "$c" "$text"
+}
+
+clr_row() { at "$1" 0; printf '\033[2K'; }
+
+hline() {
+    local r=$1 c=$2 w=$3
+    local l="${4:-╭}" ri="${5:-╮}" f="${6:-─}"
+    at "$r" "$c"
+    echo -ne "${C_BX}${l}"
+    printf "%0.s${f}" $(seq 1 $((w - 2)))
+    echo -ne "${ri}${C_R}"
+}
+
+vline() {
+    local c=$1 r_start=$2 r_end=$3
+    for (( r=r_start; r<=r_end; r++ )); do
+        put "$r" "$c" "${C_BX}│${C_R}"
+    done
+}
+
+box() {
+    local r=$1 c=$2 w=$3 h=$4
+    hline "$r" "$c" "$w" "╭" "╮"
+    hline $((r + h - 1)) "$c" "$w" "╰" "╯"
+    for (( i=1; i<h-1; i++ )); do
+        put $((r + i)) "$c" "${C_BX}│${C_R}"
+        put $((r + i)) $((c + w - 1)) "${C_BX}│${C_R}"
+    done
+}
+
+box_clear() {
+    local r=$1 c=$2 w=$3 h=$4
+    for (( i=1; i<h-1; i++ )); do
+        put $((r + i)) $((c + 1)) "$(printf '%*s' $((w - 2)) '')"
+    done
+}
+
+box_text() {
+    local box_r=$1 box_c=$2 rel_r=$3 rel_c=$4; shift 4
+    put $((box_r + rel_r)) $((box_c + rel_c)) "$@"
+}
+
+# ═══════════════════════════════════════════
+#  Key Input
+# ═══════════════════════════════════════════
+
+read_key() {
+    local key
+    IFS= read -rsn1 key 2>/dev/null
+    if [[ "$key" == $'\x1b' ]]; then
+        read -rsn2 -t 0.05 key 2>/dev/null
+        case "$key" in
+            '[A') echo "up" ;;
+            '[B') echo "down" ;;
+            '[C') echo "right" ;;
+            '[D') echo "left" ;;
+            *)    echo "esc" ;;
+        esac
+    elif [[ "$key" == "" ]]; then
+        echo "enter"
+    else
+        echo "$key"
+    fi
+}
+
+# ═══════════════════════════════════════════
+#  Backend Detection & Management
+# ═══════════════════════════════════════════
+
+BACKENDS=()
+
+detect_backends() {
+    BACKENDS=()
+    command -v apt     &>/dev/null && BACKENDS+=("apt")
+    command -v pacman  &>/dev/null && BACKENDS+=("pacman")
+    command -v yay     &>/dev/null && BACKENDS+=("yay")
+    command -v snap    &>/dev/null && BACKENDS+=("snap")
+    command -v flatpak &>/dev/null && BACKENDS+=("flatpak")
+}
+
+# ═══════════════════════════════════════════
+#  Package Search  (unified & github search)
+# ═══════════════════════════════════════════
+
+R_NAMES=()
+R_BACKS=()
+R_DESCS=()
+
+search_packages() {
+    local q="$1"
+    R_NAMES=(); R_BACKS=(); R_DESCS=()
+    local ql
+    ql=$(echo "$q" | tr '[:upper:]' '[:lower:]')
+
+    for bk in "${BACKENDS[@]}"; do
+        case "$bk" in
+            apt)
+                local prev_name=""
+                while IFS= read -r line; do
+                    if [[ ! "$line" =~ ^[[:space:]] && "$line" == */* ]]; then
+                        prev_name=$(echo "$line" | awk '{print $1}' | cut -d/ -f1)
+                    elif [[ -n "$prev_name" && "$line" =~ ^[[:space:]] ]]; then
+                        local nl
+                        nl=$(echo "$prev_name" | tr '[:upper:]' '[:lower:]')
+                        if [[ "$nl" == *"$ql"* ]]; then
+                            local desc="${line#"${line%%[![:space:]]*}"}"
+                            R_NAMES+=("$prev_name")
+                            R_BACKS+=("apt")
+                            R_DESCS+=("$desc")
+                        fi
+                        prev_name=""
+                    fi
+                done < <(apt search "$q" 2>/dev/null | head -80)
+                ;;
+            pacman)
+                local pname=""
+                while IFS= read -r line; do
+                    if [[ "$line" =~ ^[a-z].*/.* ]]; then
+                        pname=$(echo "$line" | awk '{print $1}' | cut -d/ -f2)
+                    elif [[ -n "$pname" && "$line" =~ ^[[:space:]] ]]; then
+                        local desc="${line#"${line%%[![:space:]]*}"}"
+                        R_NAMES+=("$pname"); R_BACKS+=("pacman"); R_DESCS+=("$desc")
+                        pname=""
+                    fi
+                done < <(pacman -Ss "$q" 2>/dev/null | head -30)
+                ;;
+            yay)
+                local yname=""
+                while IFS= read -r line; do
+                    if [[ "$line" =~ ^[a-z].*/.* ]]; then
+                        yname=$(echo "$line" | awk '{print $1}' | cut -d/ -f2)
+                    elif [[ -n "$yname" && "$line" =~ ^[[:space:]] ]]; then
+                        local desc="${line#"${line%%[![:space:]]*}"}"
+                        R_NAMES+=("$yname"); R_BACKS+=("yay"); R_DESCS+=("$desc")
+                        yname=""
+                    fi
+                done < <(yay -Ss "$q" 2>/dev/null | head -30)
+                ;;
+            snap)
+                local first=true
+                while IFS= read -r line; do
+                    $first && { first=false; continue; }
+                    local sname sdesc
+                    sname=$(echo "$line" | awk '{print $1}')
+                    sdesc=$(echo "$line" | awk '{for(i=5;i<=NF;i++) printf "%s ", $i; print ""}')
+                    [[ -z "$sname" ]] && continue
+                    R_NAMES+=("$sname"); R_BACKS+=("snap"); R_DESCS+=("${sdesc% }")
+                done < <(snap find "$q" 2>/dev/null | head -12)
+                ;;
+            flatpak)
+                local first=true
+                while IFS= read -r line; do
+                    $first && { first=false; continue; }
+                    local fname fid fdesc
+                    fname=$(echo "$line" | cut -f1)
+                    fdesc=$(echo "$line" | cut -f2)
+                    fid=$(echo "$line" | cut -f3)
+                    [[ -z "$fid" ]] && continue
+                    R_NAMES+=("$fid"); R_BACKS+=("flatpak"); R_DESCS+=("${fname} — ${fdesc}")
+                done < <(flatpak search "$q" 2>/dev/null | head -12)
+                ;;
+        esac
+    done
+
+    # Add GitHub Repo search (using public search api)
+    if command -v curl &>/dev/null; then
+        local gh_json
+        gh_json=$(curl -sL "https://api.github.com/search/repositories?q=${q}+in:name&per_page=10" 2>/dev/null)
+        if [[ -n "$gh_json" ]]; then
+            while IFS= read -r line; do
+                [[ -z "$line" ]] && continue
+                local full_name desc
+                full_name=$(echo "$line" | cut -f1)
+                desc=$(echo "$line" | cut -f2)
+                R_NAMES+=("$full_name")
+                R_BACKS+=("github")
+                R_DESCS+=("$desc")
+            done < <(echo "$gh_json" | grep -E '"(full_name|description)"' | paste - - | sed 's/.*"full_name".*:\s*"\([^"]*\)".*"description".*:\s*"\([^"]*\)".*/\1\t\2/' 2>/dev/null | head -10)
+        fi
+    fi
+}
+
+# ═══════════════════════════════════════════
+#  Track Installed Stuff
+# ═══════════════════════════════════════════
+
+db_add() {
+    local name="$1" bk="$2" type="$3"
+    # Remove older entry if exists
+    db_remove "$name" "$bk"
+    echo "$name|$bk|$type|$(date +%Y-%m-%d)" >> "$MIKA_DB"
+}
+
+db_remove() {
+    local name="$1" bk="$2"
+    if [[ -f "$MIKA_DB" ]]; then
+        local temp
+        temp=$(mktemp)
+        grep -v "^${name}|${bk}|" "$MIKA_DB" > "$temp" 2>/dev/null
+        mv "$temp" "$MIKA_DB"
+    fi
+}
+
+# ═══════════════════════════════════════════
+#  Install / Remove
+# ═══════════════════════════════════════════
+
+build_install_cmd() {
+    local bk="$1" pkg="$2"
+    case "$bk" in
+        apt)     echo "sudo apt install -y $pkg" ;;
+        pacman)  echo "sudo pacman -S --noconfirm $pkg" ;;
+        yay)     echo "yay -S --noconfirm $pkg" ;;
+        snap)    echo "sudo snap install $pkg" ;;
+        flatpak) echo "flatpak install -y $pkg" ;;
+    esac
+}
+
+run_with_spinner() {
+    local cmd="$1" label="$2" pkg_name="$3" bk="$4" type_val="${5:-app}"
+    LOG_FILE="$MIKA_LOGS/mika_$(date +%Y%m%d_%H%M%S).log"
+
+    if [[ "$cmd" == sudo* ]]; then
+        leave_alt
+        sudo -v 2>/dev/null || { enter_alt; return 1; }
+        enter_alt; cls; get_size
+    fi
+
+    local bw=40
+    local bc=$(( (COLS - bw) / 2 ))
+    local br=$(( (ROWS - 7) / 2 ))
+
+    box "$br" "$bc" "$bw" 7
+    box_text "$br" "$bc" 1 2 "${C_P}${C_B}${label}${C_R}"
+
+    eval "$cmd" &>"$LOG_FILE" &
+    local pid=$!
+
+    local frames=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+    local i=0
+    while kill -0 "$pid" 2>/dev/null; do
+        box_text "$br" "$bc" 3 2 "  ${C_P}${frames[$i]}${C_R} ${C_T}Working...${C_R}      "
+        i=$(( (i + 1) % ${#frames[@]} ))
+        sleep 0.08
+    done
+
+    wait "$pid"
+    local rc=$?
+
+    if [[ $rc -eq 0 ]]; then
+        box_text "$br" "$bc" 3 2 "  ${C_OK}✓ Done!${C_R}              "
+        # Keep track in database
+        if [[ -n "$pkg_name" && -n "$bk" ]]; then
+            db_add "$pkg_name" "$bk" "$type_val"
+        fi
+    else
+        box_text "$br" "$bc" 3 2 "  ${C_E}✗ Failed.${C_R} Check logs. "
+    fi
+    box_text "$br" "$bc" 5 2 "${C_M}Press any key...${C_R}        "
+    read_key >/dev/null
+    return $rc
+}
+
+# ═══════════════════════════════════════════
+#  GitHub Actions (Release Grabber)
+# ═══════════════════════════════════════════
+
+github_install_repo() {
+    local repo="$1"
+    local bw=50
+    local bc=$(( (COLS - bw) / 2 ))
+    local br=3
+
+    cls; get_size
+    box "$br" "$bc" "$bw" 5
+    box_text "$br" "$bc" 1 2 "${C_P}Fetching release from GitHub...${C_R}"
+
+    local json tag
+    json=$(curl -sL "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null)
+    tag=$(echo "$json" | grep '"tag_name"' | head -1 | sed 's/.*"\(v\?[^"]*\)".*/\1/')
+
+    if [[ -z "$tag" ]]; then
+        box_text "$br" "$bc" 3 2 "${C_E}No release files found.${C_R}      "
+        put $((br + 6)) "$bc" "${C_M}  Press any key...${C_R}"
+        read_key >/dev/null; return
+    fi
+
+    local assets=() urls=()
+    while IFS= read -r aname; do
+        assets+=("$aname")
+    done < <(echo "$json" | grep '"name"' | sed 's/.*"name".*"\(.*\)".*/\1/' | tail -n +2)
+    while IFS= read -r aurl; do
+        urls+=("$aurl")
+    done < <(echo "$json" | grep '"browser_download_url"' | sed 's/.*"\(http[^"]*\)".*/\1/')
+
+    if [[ ${#assets[@]} -eq 0 ]]; then
+        box_text "$br" "$bc" 3 2 "${C_E}No downloadable assets found.${C_R}      "
+        put $((br + 6)) "$bc" "${C_M}  Press any key...${C_R}"
+        read_key >/dev/null; return
+    fi
+
+    # Let user pick asset
+    local sel=0 n=${#assets[@]}
+    local list_h=$(( n > 15 ? 15 : n ))
+    local total_h=$(( list_h + 6 ))
+    br=$(( (ROWS - total_h) / 2 ))
+    (( br < 1 )) && br=1
+    bw=$(( COLS - 10 ))
+    (( bw > 70 )) && bw=70
+    bc=$(( (COLS - bw) / 2 ))
+
+    while true; do
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}${repo}${C_R}  ${C_M}${tag}${C_R}"
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter download · q back${C_R}"
+
+        for (( i=0; i<list_h; i++ )); do
+            local ri=$((br + 3 + i))
+            if (( i < n )); then
+                if (( i == sel )); then
+                    put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${assets[$i]}${C_R}$(printf '%*s' $((bw - ${#assets[$i]} - 6)) '')${C_R}"
+                else
+                    put "$ri" $((bc + 2)) "   ${C_T}${assets[$i]}${C_R}$(printf '%*s' $((bw - ${#assets[$i]} - 6)) '')"
+                fi
+            fi
+        done
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                local dl_url="${urls[$sel]}"
+                local dl_name="${assets[$sel]}"
+                local dl_path="/tmp/$dl_name"
+                leave_alt
+                echo ""
+                curl -L --progress-bar -o "$dl_path" "$dl_url"
+                echo ""
+                if [[ "$dl_name" == *.deb ]]; then
+                    echo "  Installing .deb..."
+                    sudo dpkg -i "$dl_path" && sudo apt --fix-broken install -y
+                    db_add "$repo" "github" "app"
+                elif [[ "$dl_name" == *.AppImage ]]; then
+                    chmod +x "$dl_path"
+                    mkdir -p "$HOME/.local/bin"
+                    cp "$dl_path" "$HOME/.local/bin/"
+                    db_add "$repo" "github" "app"
+                    echo "  ✓ AppImage ready in ~/.local/bin/$dl_name"
+                else
+                    echo "  Downloaded to: $dl_path"
+                fi
+                echo "  Press Enter..."
+                read -r
+                enter_alt; cls; get_size
+                return
+                ;;
+            q|esc) return ;;
+        esac
+    done
+}
+
+# ═══════════════════════════════════════════
+#  GitHub Search Screen
+# ═══════════════════════════════════════════
+
+screen_github() {
+    cls; get_size
+    local bw=50
+    local bc=$(( (COLS - bw) / 2 ))
+    local br=3
+
+    box "$br" "$bc" "$bw" 5
+    box_text "$br" "$bc" 1 2 "${C_P}${C_B}GitHub Repo Search & Install${C_R}"
+    box_text "$br" "$bc" 3 2 "${C_M}Enter search or user/repo:${C_R}"
+    put $((br + 3)) $((bc + 28)) ""
+    tput cnorm
+    local repo=""
+    read -r repo
+    tput civis
+    [[ -z "$repo" ]] && return
+
+    # If format user/repo directly
+    if [[ "$repo" == */* && ! "$repo" =~ [[:space:]] ]]; then
+        github_install_repo "$repo"
+        return
+    fi
+
+    # Else run search
+    cls; ctr $((ROWS / 2)) "${C_P}Searching GitHub repos...${C_R}"
+    search_packages "$repo"
+    
+    # Filter only GitHub results
+    local gh_names=() gh_descs=()
+    for i in "${!R_NAMES[@]}"; do
+        if [[ "${R_BACKS[$i]}" == "github" ]]; then
+            gh_names+=("${R_NAMES[$i]}")
+            gh_descs+=("${R_DESCS[$i]}")
+        fi
+    done
+
+    local n=${#gh_names[@]}
+    if (( n == 0 )); then
+        cls; ctr $((ROWS / 2)) "${C_E}No GitHub repositories found.${C_R}"
+        read_key >/dev/null; return
+    fi
+
+    local sel=0
+    while true; do
+        cls; get_size
+        local box_w=$((COLS - 6))
+        (( box_w > 76 )) && box_w=76
+        local box_c=$(( (COLS - box_w) / 2 ))
+        local box_r=2
+        local list_h=$(( n > 12 ? 12 : n ))
+        local total_h=$((list_h + 5))
+
+        box "$box_r" "$box_c" "$box_w" "$total_h"
+        box_text "$box_r" "$box_c" 1 2 "${C_P}${C_B}GitHub Search Results${C_R}"
+        box_text "$box_r" "$box_c" $((total_h - 2)) 2 "${C_M}↑↓ move · enter install · q back${C_R}"
+
+        for (( i=0; i<list_h; i++ )); do
+            local ri=$((box_r + 3 + i))
+            if (( i < n )); then
+                local rname="${gh_names[$i]}"
+                local rdesc="${gh_descs[$i]}"
+                [[ ${#rdesc} -gt $((box_w - ${#rname} - 10)) ]] && rdesc="${rdesc:0:$((box_w - ${#rname} - 13))}..."
+                if (( i == sel )); then
+                    put "$ri" $((box_c + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${rname}${C_R} ${C_M}(${rdesc})${C_R}$(printf '%*s' $((box_w - ${#rname} - ${#rdesc} - 10)) '')${C_R}"
+                else
+                    put "$ri" $((box_c + 2)) "   ${C_T}${rname}${C_R} ${C_D}(${rdesc})${C_R}$(printf '%*s' $((box_w - ${#rname} - ${#rdesc} - 10)) '')"
+                fi
+            fi
+        done
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                github_install_repo "${gh_names[$sel]}"
+                return
+                ;;
+            q|esc) return ;;
+        esac
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Installed Apps Manager (Categorized)
+# ═══════════════════════════════════════════
+
+list_system_installed() {
+    local q="$1"
+    local names=() backends=() categories=()
+
+    # Packaged local installs via mika DB
+    if [[ -f "$MIKA_DB" ]]; then
+        while IFS= read -r line; do
+            [[ -z "$line" ]] && continue
+            local dname dbk dtype
+            dname=$(echo "$line" | cut -d'|' -f1)
+            dbk=$(echo "$line" | cut -d'|' -f2)
+            dtype=$(echo "$line" | cut -d'|' -f3)
+            if [[ -z "$q" || "$dname" == *"$q"* ]]; then
+                names+=("$dname"); backends+=("$dbk"); categories+=("$dtype")
+            fi
+        done < "$MIKA_DB"
+    fi
+
+    # Return array representation (global variables)
+    I_NAMES=("${names[@]}")
+    I_BACKS=("${backends[@]}")
+    I_CATEGORIES=("${categories[@]}")
+}
+
+screen_installed_manager() {
+    local filter=""
+    while true; do
+        cls; get_size
+        list_system_installed "$filter"
+        local n=${#I_NAMES[@]}
+
+        local sel=0
+        local scroll=0
+        local list_h=$(( ROWS - 9 ))
+        (( list_h > n )) && list_h=$n
+        (( list_h < 3 )) && list_h=3
+        local bw=$(( COLS - 6 ))
+        (( bw > 72 )) && bw=72
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=2
+        local total_h=$(( list_h + 6 ))
+
+        while true; do
+            box "$br" "$bc" "$bw" "$total_h"
+            box_text "$br" "$bc" 1 2 "${C_P}${C_B}Installed Packages & Apps${C_R}  ${C_M}(${n} items)${C_R}"
+            box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ navigate · d)elete/uninstall · /)filter · q)back${C_R}"
+
+            # Scroll adjustment
+            if (( sel >= scroll + list_h )); then
+                scroll=$(( sel - list_h + 1 ))
+            elif (( sel < scroll )); then
+                scroll=$sel
+            fi
+
+            for (( i=0; i<list_h; i++ )); do
+                local idx=$(( scroll + i ))
+                local ri=$((br + 3 + i))
+                put "$ri" $((bc + 1)) "$(printf '%*s' $((bw - 2)) '')"
+
+                if (( idx < n )); then
+                    local pname="${I_NAMES[$idx]}"
+                    local pbk="${I_BACKS[$idx]}"
+                    local pcat="${I_CATEGORIES[$idx]}"
+                    local info_str="[${pbk} - ${pcat}]"
+                    local max_name_len=$(( bw - ${#info_str} - 8 ))
+                    [[ ${#pname} -gt $max_name_len ]] && pname="${pname:0:$((max_name_len - 2))}.."
+
+                    if (( idx == sel )); then
+                        put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${pname}${C_R}$(printf '%*s' $((bw - ${#pname} - ${#info_str} - 8)) '')${C_BG}${C_W}${info_str}${C_R}"
+                    else
+                        put "$ri" $((bc + 2)) "   ${C_T}${pname}${C_R}$(printf '%*s' $((bw - ${#pname} - ${#info_str} - 8)) '')${C_M}${info_str}${C_R}"
+                    fi
+                fi
+            done
+
+            local key=$(read_key)
+            case "$key" in
+                up)    (( sel > 0 )) && (( sel-- )) ;;
+                down)  (( sel < n - 1 )) && (( sel++ )) ;;
+                q|esc) return ;;
+                /)
+                    # In-place search query filter
+                    local sw=40 sc br_s
+                    sc=$(( (COLS - sw) / 2 ))
+                    br_s=$(( ROWS / 2 - 2 ))
+                    box "$br_s" "$sc" "$sw" 5
+                    box_text "$br_s" "$sc" 1 2 "${C_P}${C_B}Filter List${C_R}"
+                    box_text "$br_s" "$sc" 3 2 "${C_M}Filter:${C_R} "
+                    put $((br_s + 3)) $((sc + 10)) ""
+                    tput cnorm
+                    read -r filter
+                    tput civis
+                    break 2 # Reload list
+                    ;;
+                d)
+                    local cur_name="${I_NAMES[$sel]}"
+                    local cur_bk="${I_BACKS[$sel]}"
+                    local cmd=""
+                    
+                    if [[ "$cur_bk" == "github" ]]; then
+                        # Remove from local bin & untrack
+                        local filename
+                        filename=$(basename "$cur_name")
+                        cmd="rm -f $HOME/.local/bin/${filename}*"
+                    else
+                        cmd=$(build_remove_cmd "$cur_name")
+                    fi
+
+                    if [[ -n "$cmd" ]]; then
+                        cls
+                        run_with_spinner "$cmd" "Uninstalling ${cur_name}"
+                        db_remove "$cur_name" "$cur_bk"
+                    fi
+                    break 2 # Reload list
+                    ;;
+            esac
+        done
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Backends & Installer Helper Manager
+# ═══════════════════════════════════════════
+
+install_selected_backend() {
+    local target="$1"
+    local cmd=""
+    
+    case "$target" in
+        flatpak)
+            if command -v apt &>/dev/null; then
+                cmd="sudo apt update && sudo apt install -y flatpak"
+            elif command -v pacman &>/dev/null; then
+                cmd="sudo pacman -S --noconfirm flatpak"
+            fi
+            ;;
+        snap)
+            if command -v apt &>/dev/null; then
+                cmd="sudo apt update && sudo apt install -y snapd"
+            fi
+            ;;
+        wine)
+            if command -v apt &>/dev/null; then
+                cmd="sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install -y wine wine32 wine64"
+            elif command -v pacman &>/dev/null; then
+                cmd="sudo pacman -S --noconfirm wine"
+            fi
+            ;;
+        yay)
+            if command -v pacman &>/dev/null; then
+                cmd="sudo pacman -S --needed --noconfirm git base-devel && git clone https://aur.archlinux.org/yay.git /tmp/yay && cd /tmp/yay && makepkg -si --noconfirm"
+            fi
+            ;;
+    esac
+
+    if [[ -n "$cmd" ]]; then
+        run_with_spinner "$cmd" "Installing Backend: ${target}"
+        detect_backends
+    fi
+}
+
+screen_backend_manager() {
+    local bks=("flatpak" "snap" "wine" "yay")
+    local bk_labels=("📦 Flatpak Installer" "⚡ Snap Daemon" "🍷 Wine Emulator" "AUR Yay Helper (Arch)")
+    local n=${#bks[@]}
+    local sel=0
+
+    while true; do
+        cls; get_size
+        local bw=50
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - n - 6) / 2 ))
+        local total_h=$(( n + 5 ))
+
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Install System Backends & Tools${C_R}"
+
+        for (( i=0; i<n; i++ )); do
+            local ri=$((br + 3 + i))
+            local status_marker=" ${C_E}[Not Installed]${C_R}"
+            if command -v "${bks[$i]}" &>/dev/null || { [[ "${bks[$i]}" == "snap" ]] && command -v snapd &>/dev/null; }; then
+                status_marker=" ${C_OK}[Installed]${C_R}"
+            fi
+
+            if (( i == sel )); then
+                put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${bk_labels[$i]}${C_R}${status_marker}$(printf '%*s' $((bw - ${#bk_labels[$i]} - 22)) '')${C_R}"
+            else
+                put "$ri" $((bc + 2)) "   ${C_T}${bk_labels[$i]}${C_R}${status_marker}$(printf '%*s' $((bw - ${#bk_labels[$i]} - 22)) '')"
+            fi
+        done
+
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter install · q back${C_R}"
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                install_selected_backend "${bks[$sel]}"
+                ;;
+            q|esc) return ;;
+        esac
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Services Screen
+# ═══════════════════════════════════════════
+
+screen_services() {
+    command -v systemctl &>/dev/null || return
+
+    while true; do
+        cls; get_size
+
+        local svcs=()
+        while IFS= read -r s; do
+            [[ -n "$s" ]] && svcs+=("$s")
+        done < <(systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk '{print $1}' | head -20)
+
+        local n=${#svcs[@]}
+        (( n == 0 )) && return
+        local sel=0
+        local list_h=$(( n > (ROWS - 8) ? (ROWS - 8) : n ))
+        local bw=55
+        (( bw > COLS - 6 )) && bw=$((COLS - 6))
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=2
+        local total_h=$((list_h + 5))
+
+        while true; do
+            box "$br" "$bc" "$bw" "$total_h"
+            box_text "$br" "$bc" 1 2 "${C_P}${C_B}Services${C_R}  ${C_M}(running)${C_R}"
+            box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ s)top r)estart e)nable d)isable q)back${C_R}"
+
+            for (( i=0; i<list_h; i++ )); do
+                local ri=$((br + 3 + i))
+                if (( i < n )); then
+                    local svc_short="${svcs[$i]}"
+                    [[ ${#svc_short} -gt $((bw - 8)) ]] && svc_short="${svc_short:0:$((bw - 11))}..."
+                    if (( i == sel )); then
+                        put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${svc_short}${C_R}$(printf '%*s' $((bw - ${#svc_short} - 6)) '')${C_R}"
+                    else
+                        put "$ri" $((bc + 2)) "   ${C_T}${svc_short}${C_R}$(printf '%*s' $((bw - ${#svc_short} - 6)) '')"
+                    fi
+                fi
+            done
+
+            local key=$(read_key)
+            case "$key" in
+                up)    (( sel > 0 )) && (( sel-- )) ;;
+                down)  (( sel < n - 1 )) && (( sel++ )) ;;
+                q|esc) return ;;
+                s) leave_alt; sudo systemctl stop "${svcs[$sel]}" 2>/dev/null; enter_alt; cls; break ;;
+                r) leave_alt; sudo systemctl restart "${svcs[$sel]}" 2>/dev/null; enter_alt; cls; break ;;
+                e) leave_alt; sudo systemctl enable "${svcs[$sel]}" 2>/dev/null; enter_alt; cls; break ;;
+                d) leave_alt; sudo systemctl disable "${svcs[$sel]}" 2>/dev/null; enter_alt; cls; break ;;
+            esac
+        done
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Logs Screen
+# ═══════════════════════════════════════════
+
+screen_logs() {
+    local logs=()
+    while IFS= read -r f; do
+        [[ -n "$f" ]] && logs+=("$f")
+    done < <(ls -t "$MIKA_LOGS"/*.log 2>/dev/null | head -15)
+
+    local n=${#logs[@]}
+    if (( n == 0 )); then
+        cls; get_size
+        ctr $((ROWS / 2)) "${C_M}No logs yet.${C_R}"
+        ctr $((ROWS / 2 + 1)) "${C_M}Press any key...${C_R}"
+        read_key >/dev/null; return
+    fi
+
+    local sel=0
+    while true; do
+        cls; get_size
+        local bw=55
+        (( bw > COLS - 6 )) && bw=$((COLS - 6))
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=3
+        local list_h=$(( n > 12 ? 12 : n ))
+        local total_h=$((list_h + 5))
+
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Logs${C_R}"
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter view · q back${C_R}"
+
+        for (( i=0; i<list_h; i++ )); do
+            if (( i < n )); then
+                local bname
+                bname=$(basename "${logs[$i]}")
+                local ri=$((br + 3 + i))
+                if (( i == sel )); then
+                    put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${bname}${C_R}$(printf '%*s' $((bw - ${#bname} - 6)) '')${C_R}"
+                else
+                    put "$ri" $((bc + 2)) "   ${C_T}${bname}${C_R}$(printf '%*s' $((bw - ${#bname} - 6)) '')"
+                fi
+            fi
+        done
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter) leave_alt; less "${logs[$sel]}"; enter_alt ;;
+            q|esc) return ;;
+        esac
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Settings / Theme Picker & Backends Screen
+# ═══════════════════════════════════════════
+
+screen_settings() {
+    local items=("Choose TUI Theme" "Manage & Install System Backends")
+    local n=${#items[@]}
+    local sel=0
+
+    while true; do
+        cls; get_size
+        local bw=40
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - n - 5) / 2 ))
+        local total_h=$(( n + 5 ))
+
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Settings & Backends${C_R}"
+
+        for (( i=0; i<n; i++ )); do
+            local ri=$((br + 3 + i))
+            if (( i == sel )); then
+                put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${items[$i]}${C_R}$(printf '%*s' $((bw - ${#items[$i]} - 6)) '')${C_R}"
+            else
+                put "$ri" $((bc + 2)) "   ${C_T}${items[$i]}${C_R}$(printf '%*s' $((bw - ${#items[$i]} - 6)) '')"
+            fi
+        done
+
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter · q back${C_R}"
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                if (( sel == 0 )); then
+                    screen_themes
+                else
+                    screen_backend_manager
+                fi
+                ;;
+            q|esc) return ;;
+        esac
+    done
+}
+
+screen_themes() {
+    local names=()
+    local labels=()
+    for i in $(seq 1 ${#THEME_NAMES[@]}); do
+        local tn="${THEME_NAMES[$i]}"
+        names+=("$tn")
+        labels+=("${THEME_LABELS[$tn]}")
+    done
+
+    local n=${#names[@]}
+    local sel=0
+
+    for i in "${!names[@]}"; do
+        [[ "${names[$i]}" == "$CURRENT_THEME" ]] && sel=$i
+    done
+
+    while true; do
+        cls; get_size
+        local bw=38
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - n - 6) / 2 ))
+        local total_h=$(( n + 5 ))
+
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Themes${C_R}"
+
+        for (( i=0; i<n; i++ )); do
+            local ri=$((br + 3 + i))
+            local marker=""
+            [[ "${names[$i]}" == "$CURRENT_THEME" ]] && marker=" ${C_OK}●${C_R}"
+            if (( i == sel )); then
+                put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${labels[$i]}${C_R}${marker}$(printf '%*s' $((bw - ${#labels[$i]} - 8)) '')${C_R}"
+            else
+                put "$ri" $((bc + 2)) "   ${C_T}${labels[$i]}${C_R}${marker}$(printf '%*s' $((bw - ${#labels[$i]} - 8)) '')"
+            fi
+        done
+
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter apply · q back${C_R}"
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                apply_theme "${names[$sel]}"
+                save_theme "${names[$sel]}"
+                ;;
+            q|esc) return ;;
+        esac
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Search Results  (split view)
+# ═══════════════════════════════════════════
+
+screen_results() {
+    local n=${#R_NAMES[@]}
+    (( n == 0 )) && return
+
+    local sel=0
+    local scroll=0
+
+    while true; do
+        cls; get_size
+
+        local margin=3
+        local total_w=$((COLS - margin * 2))
+        (( total_w > 100 )) && total_w=100
+        local left_w=$(( total_w * 55 / 100 ))
+        local right_w=$(( total_w - left_w - 1 ))
+        local start_c=$(( (COLS - total_w) / 2 ))
+        local right_c=$(( start_c + left_w + 1 ))
+        local list_h=$(( ROWS - 8 ))
+        (( list_h > n )) && list_h=$n
+        (( list_h < 3 )) && list_h=3
+        local panel_h=$(( list_h + 4 ))
+
+        local br=2
+
+        box "$br" "$start_c" "$left_w" "$panel_h"
+        box_text "$br" "$start_c" 1 2 "${C_P}${C_B}Results${C_R}  ${C_M}${n} found${C_R}"
+
+        if (( sel >= scroll + list_h )); then
+            scroll=$(( sel - list_h + 1 ))
+        elif (( sel < scroll )); then
+            scroll=$sel
+        fi
+
+        for (( i=0; i<list_h; i++ )); do
+            local idx=$(( scroll + i ))
+            local ri=$((br + 3 + i))
+            put "$ri" $((start_c + 1)) "$(printf '%*s' $((left_w - 2)) '')"
+
+            if (( idx < n )); then
+                local pname="${R_NAMES[$idx]}"
+                local pbk="${R_BACKS[$idx]}"
+                local tag_len=$(( ${#pbk} + 2 ))
+                local name_max=$(( left_w - tag_len - 8 ))
+                [[ ${#pname} -gt $name_max ]] && pname="${pname:0:$((name_max - 2))}.."
+
+                if (( idx == sel )); then
+                    put "$ri" $((start_c + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${pname}${C_R}${C_BG}"
+                    put "$ri" $((start_c + left_w - tag_len - 3)) "${C_BG}${C_S}[${pbk}]${C_R}"
+                else
+                    put "$ri" $((start_c + 2)) "   ${C_T}${pname}${C_R}"
+                    put "$ri" $((start_c + left_w - tag_len - 3)) "${C_M}[${pbk}]${C_R}"
+                fi
+            fi
+        done
+
+        box_text "$br" "$start_c" $((panel_h - 2)) 2 "${C_M}↑↓ enter q${C_R}"
+
+        box "$br" "$right_c" "$right_w" "$panel_h"
+        box_text "$br" "$right_c" 1 2 "${C_P}${C_B}Details${C_R}"
+
+        local detail_w=$((right_w - 4))
+        local cur_name="${R_NAMES[$sel]}"
+        local cur_bk="${R_BACKS[$sel]}"
+        local cur_desc="${R_DESCS[$sel]}"
+
+        box_text "$br" "$right_c" 3 2 "${C_B}${cur_name}${C_R}"
+        box_text "$br" "$right_c" 4 2 "${C_S}${cur_bk}${C_R}"
+        box_text "$br" "$right_c" 6 2 "${C_M}$(echo "$cur_desc" | cut -c1-$detail_w)${C_R}"
+
+        ctr $((br + panel_h + 1)) "${C_M}↑↓ navigate · enter install · / search · q back${C_R}"
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                if [[ "$cur_bk" == "github" ]]; then
+                    github_install_repo "$cur_name"
+                else
+                    local cmd
+                    cmd=$(build_install_cmd "$cur_bk" "$cur_name")
+                    [[ -z "$cmd" ]] && continue
+                    cls
+                    run_with_spinner "$cmd" "Installing ${cur_name} (${cur_bk})" "$cur_name" "$cur_bk" "app"
+                fi
+                cls
+                break
+                ;;
+            /)
+                local sw=40 sc sr
+                sc=$(( (COLS - sw) / 2 ))
+                sr=$(( ROWS / 2 - 2 ))
+                box "$sr" "$sc" "$sw" 5
+                box_text "$sr" "$sc" 1 2 "${C_P}${C_B}Search${C_R}"
+                box_text "$sr" "$sc" 3 2 "${C_M}Query:${C_R} "
+                put $((sr + 3)) $((sc + 10)) ""
+                tput cnorm
+                local nq; read -r nq
+                tput civis
+                if [[ -n "$nq" ]]; then
+                    cls
+                    ctr $((ROWS / 2)) "${C_P}Searching...${C_R}"
+                    search_packages "$nq"
+                    n=${#R_NAMES[@]}
+                    sel=0; scroll=0
+                    (( n == 0 )) && { ctr $((ROWS / 2 + 1)) "${C_E}No results.${C_R}"; sleep 1; return; }
+                fi
+                ;;
+            q|esc) return ;;
+        esac
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Main Menu  (interactive mode)
+# ═══════════════════════════════════════════
+
+screen_main() {
+    local items=("Search & Install" "Manage Installed Apps" "Services & Daemons" "GitHub Repositories" "Logs" "Settings & Backends" "Quit")
+    local n=${#items[@]}
+    local sel=0
+
+    while true; do
+        cls; get_size
+
+        local title_r=$(( (ROWS - n - 10) / 2 ))
+        (( title_r < 2 )) && title_r=2
+
+        ctr "$title_r" "${C_BX}╭──────────────────────╮${C_R}"
+        ctr $((title_r + 1)) "${C_BX}│${C_R}  ${C_P}${C_B}m i k a${C_R}   ${C_M}v${VERSION}${C_R}  ${C_BX}│${C_R}"
+        ctr $((title_r + 2)) "${C_BX}╰──────────────────────╯${C_R}"
+
+        local menu_r=$((title_r + 5))
+        for (( i=0; i<n; i++ )); do
+            local ri=$((menu_r + i))
+            if (( i == sel )); then
+                ctr "$ri" "  ${C_P}▸${C_R} ${C_B}${items[$i]}${C_R}  "
+            else
+                ctr "$ri" "    ${C_M}${items[$i]}${C_R}    "
+            fi
+        done
+
+        local footer_r=$((menu_r + n + 2))
+        local bk_str=""
+        for b in "${BACKENDS[@]}"; do bk_str+="${b} · "; done
+        bk_str="${bk_str% · }"
+        ctr "$footer_r" "${C_M}${bk_str}${C_R}"
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                case $sel in
+                    0)
+                        cls; get_size
+                        local bw=40 bc br
+                        bc=$(( (COLS - bw) / 2 ))
+                        br=$(( ROWS / 2 - 2 ))
+                        box "$br" "$bc" "$bw" 5
+                        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Search${C_R}"
+                        box_text "$br" "$bc" 3 2 "${C_M}Query:${C_R} "
+                        put $((br + 3)) $((bc + 10)) ""
+                        tput cnorm
+                        local q; read -r q
+                        tput civis
+                        if [[ -n "$q" ]]; then
+                            cls; ctr $((ROWS / 2)) "${C_P}Searching...${C_R}"
+                            search_packages "$q"
+                            if [[ ${#R_NAMES[@]} -eq 0 ]]; then
+                                cls; ctr $((ROWS / 2)) "${C_E}No results for '${q}'.${C_R}"
+                                ctr $((ROWS / 2 + 1)) "${C_M}Press any key...${C_R}"
+                                read_key >/dev/null
+                            else
+                                screen_results
+                            fi
+                        fi
+                        ;;
+                    1) screen_installed_manager ;;
+                    2) screen_services ;;
+                    3) screen_github ;;
+                    4) screen_logs ;;
+                    5) screen_settings ;;
+                    6) return ;;
+                esac
+                ;;
+            q) return ;;
+        esac
+    done
+}
+
+# ═══════════════════════════════════════════
+#  Quick Mode  (mika <query>)
+# ═══════════════════════════════════════════
+
+quick_mode() {
+    local q="$*"
+    enter_alt
+    cls; get_size
+    ctr $((ROWS / 2)) "${C_P}Searching for '${q}'...${C_R}"
+    search_packages "$q"
+
+    if [[ ${#R_NAMES[@]} -eq 0 ]]; then
+        cls
+        ctr $((ROWS / 2)) "${C_E}No results for '${q}'.${C_R}"
+        ctr $((ROWS / 2 + 1)) "${C_M}Press any key to exit...${C_R}"
+        read_key >/dev/null
+        leave_alt
+        return 1
+    fi
+
+    screen_results
+    leave_alt
+}
+
+# ═══════════════════════════════════════════
+#  Help  (no alt screen)
+# ═══════════════════════════════════════════
+
+show_help() {
+    echo -e ""
+    echo -e "  ${C_P}${C_B}mika${C_R} v${VERSION}  ${C_M}— package manager${C_R}"
+    echo -e ""
+    echo -e "  ${C_B}Usage:${C_R}"
+    echo -e "    ${C_A}mika${C_R}                     ${C_M}Interactive TUI menu${C_R}"
+    echo -e "    ${C_A}mika${C_R} ${C_T}<query>${C_R}              ${C_M}Quick search & install${C_R}"
+    echo -e "    ${C_A}mika install${C_R} ${C_T}<pkg>${C_R}        ${C_M}Install directly${C_R}"
+    echo -e "    ${C_A}mika remove${C_R} ${C_T}<pkg>${C_R}         ${C_M}Remove a package${C_R}"
+    echo -e "    ${C_A}mika services${C_R}             ${C_M}Manage systemd services${C_R}"
+    echo -e "    ${C_A}mika logs${C_R}                 ${C_M}View recent installation logs${C_R}"
+    echo -e "    ${C_A}mika github${C_R} ${C_T}<user/repo>${C_R}   ${C_M}Install from GitHub release${C_R}"
+    echo -e "    ${C_A}mika theme${C_R} ${C_T}<name>${C_R}         ${C_M}Switch theme color scheme${C_R}"
+    echo -e "    ${C_A}mika -h${C_R}                   ${C_M}Show this help${C_R}"
+    echo -e ""
+    echo -e "  ${C_B}Themes:${C_R} ${C_M}sakura nord catppuccin dracula gruvbox tokyonight rosepine minimal${C_R}"
+    echo -e ""
+}
+
+# ═══════════════════════════════════════════
+#  Main
+# ═══════════════════════════════════════════
+
+main() {
+    load_saved_theme
+    detect_backends
+
+    if [[ $# -eq 0 ]]; then
+        enter_alt
+        screen_main
+        leave_alt
+        exit 0
+    fi
+
+    case "$1" in
+        -h|--help)    show_help; exit 0 ;;
+        -v|--version) echo -e "  ${C_P}mika${C_R} v${VERSION}"; exit 0 ;;
+        install)
+            shift
+            [[ $# -eq 0 ]] && { echo "Usage: mika install <pkg>"; exit 1; }
+            local bk="" pkg=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --from) shift; bk="$1" ;;
+                    *) pkg="$pkg $1" ;;
+                esac; shift
+            done
+            pkg="${pkg## }"
+            if [[ -n "$bk" ]]; then
+                local cmd
+                cmd=$(build_install_cmd "$bk" "$pkg")
+                enter_alt; cls; get_size
+                run_with_spinner "$cmd" "Installing ${pkg} (${bk})" "$pkg" "$bk" "app"
+                leave_alt
+            else
+                quick_mode "$pkg"
+            fi
+            ;;
+        remove)
+            shift
+            local pkg="$*"
+            local cmd
+            cmd=$(build_remove_cmd "$pkg")
+            if [[ -z "$cmd" ]]; then
+                echo -e "  ${C_E}Package '${pkg}' not found.${C_R}"
+                exit 1
+            fi
+            enter_alt; cls; get_size
+            run_with_spinner "$cmd" "Removing ${pkg}"
+            db_remove "$pkg" "apt"
+            db_remove "$pkg" "pacman"
+            db_remove "$pkg" "snap"
+            db_remove "$pkg" "flatpak"
+            leave_alt
+            ;;
+        services)
+            enter_alt; screen_services; leave_alt ;;
+        logs)
+            enter_alt; screen_logs; leave_alt ;;
+        github)
+            shift; enter_alt; screen_github; leave_alt ;;
+        theme)
+            shift
+            if [[ -n "$1" && -n "${THEME_DATA[$1]+x}" ]]; then
+                apply_theme "$1"; save_theme "$1"
+                echo -e "  ${C_OK}Theme set to${C_R} ${C_B}${1}${C_R}"
+            else
+                enter_alt; screen_themes; leave_alt
+            fi
+            ;;
+        *)
+            quick_mode "$@"
+            ;;
+    esac
+}
+
+main "$@"
