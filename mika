@@ -152,6 +152,13 @@ draw_avatar() {
         return
     fi
 
+    # Render actual logo.png using timg if available
+    if [[ -f "$MIKA_DIR/logo.png" ]] && command -v timg &>/dev/null; then
+        tput cup $((start_r - 1)) $((start_c - 1))
+        timg -g 16x11 "$MIKA_DIR/logo.png" 2>/dev/null
+        return
+    fi
+
     # Render actual logo.png using chafa if installed (safe block characters, line-by-line avoids TUI corruption)
     if [[ -f "$MIKA_DIR/logo.png" ]] && command -v chafa &>/dev/null; then
         local r=$start_r
@@ -794,7 +801,12 @@ run_with_spinner() {
     local frames=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
     local i=0
     while kill -0 "$pid" 2>/dev/null; do
-        box_text "$br" "$bc" 3 2 "  ${C_P}${frames[$i]}${C_R} ${C_T}Working...${C_R}      "
+        local last_line=""
+        if [[ -f "$LOG_FILE" ]]; then
+            last_line=$(tail -n 1 "$LOG_FILE" 2>/dev/null | tr -d '\r' | tr -s ' ' | cut -c1-34)
+        fi
+        local msg="${last_line:-Working...}"
+        box_text "$br" "$bc" 3 2 "  ${C_P}${frames[$i]}${C_R} $(printf '%-34s' "$msg")"
         i=$(( (i + 1) % ${#frames[@]} ))
         sleep 0.08
     done
@@ -1221,13 +1233,46 @@ screen_services() {
     while true; do
         cls; get_size
 
+        local db_apps=()
+        if [[ -f "$MIKA_DB" ]]; then
+            while IFS='|' read -r name bk type date; do
+                [[ -n "$name" ]] && db_apps+=("$name")
+            done < "$MIKA_DB"
+        fi
+
         local svcs=()
-        while IFS= read -r s; do
-            [[ -n "$s" ]] && svcs+=("$s")
-        done < <(systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk '{print $1}' | head -20)
+        if [[ ${#db_apps[@]} -gt 0 ]]; then
+            while IFS= read -r s; do
+                [[ -z "$s" ]] && continue
+                local s_lower=$(echo "$s" | tr '[:upper:]' '[:lower:]')
+                for app in "${db_apps[@]}"; do
+                    local app_lower=$(echo "$app" | tr '[:upper:]' '[:lower:]')
+                    if [[ "$s_lower" == *"$app_lower"* ]]; then
+                        svcs+=("$s")
+                        break
+                    fi
+                done
+            done < <(systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk '{print $1}')
+        fi
 
         local n=${#svcs[@]}
-        (( n == 0 )) && return
+        if (( n == 0 )); then
+            local bw=55
+            (( bw > COLS - 6 )) && bw=$((COLS - 6))
+            local bc=$(( (COLS - bw) / 2 ))
+            local br=2
+            local total_h=5
+            box "$br" "$bc" "$bw" "$total_h"
+            box_text "$br" "$bc" 1 2 "${C_P}${C_B}Services${C_R}  ${C_M}(running)${C_R}"
+            box_text "$br" "$bc" 2 2 "${C_T}No active services for Mika-installed apps.${C_R}"
+            box_text "$br" "$bc" 3 2 "${C_M}Press q/esc to go back${C_R}"
+            while true; do
+                local key=$(read_key)
+                case "$key" in
+                    q|esc) return ;;
+                esac
+            done
+        fi
         local sel=0
         local list_h=$(( n > (ROWS - 8) ? (ROWS - 8) : n ))
         local bw=55
