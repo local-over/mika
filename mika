@@ -140,6 +140,57 @@ put() {
     echo -ne "$@"
 }
 
+draw_avatar() {
+    local start_r=$1 start_c=$2
+    if [[ -f "$MIKA_DIR/avatar.ansi" ]]; then
+        local r=$start_r
+        while IFS= read -r line; do
+            put "$r" "$start_c" "$line"
+            ((r++))
+        done < "$MIKA_DIR/avatar.ansi"
+        return
+    fi
+
+    # 12x10 pixel art chibi avatar
+    local p="\033[48;5;218m \033[0m" # pink hair
+    local s="\033[48;5;223m \033[0m" # skin
+    local b="\033[48;5;236m \033[0m" # dark navy uniform
+    local w="\033[48;5;255m \033[0m" # white
+    local y="\033[48;5;228m \033[0m" # yellow bow star
+    local e="\033[48;5;232m \033[0m" # dark eyes
+    local t=" "                      # space
+
+    local grid=(
+        "t t p p p p p p p p t t"
+        "t p p p p p p p p p p t"
+        "p p p p y p p p p p p p"
+        "p p s s s s s s s s p p"
+        "p s e s s s s e s s s p"
+        "t s s s s w s s s s s t"
+        "t s s w w w w s s s s t"
+        "t t s s w w s s s s t t"
+        "t t t b b b b b b t t t"
+        "t t t b b w w b b t t t"
+    )
+
+    local r=$start_r
+    for line in "${grid[@]}"; do
+        at "$r" "$start_c"
+        for pixel in $line; do
+            case "$pixel" in
+                p) echo -ne "$p" ;;
+                s) echo -ne "$s" ;;
+                b) echo -ne "$b" ;;
+                w) echo -ne "$w" ;;
+                y) echo -ne "$y" ;;
+                e) echo -ne "$e" ;;
+                t) echo -ne "$t" ;;
+            esac
+        done
+        ((r++))
+    done
+}
+
 ctr() {
     local r=$1; shift
     local text="$*"
@@ -1144,20 +1195,30 @@ screen_main() {
     while true; do
         cls; get_size
 
+        local total_w=46
+        local col_start=$(( (COLS - total_w) / 2 ))
+        (( col_start < 2 )) && col_start=2
+
         local title_r=$(( (ROWS - n - 10) / 2 ))
         (( title_r < 2 )) && title_r=2
 
-        ctr "$title_r" "${C_BX}╭──────────────────────╮${C_R}"
-        ctr $((title_r + 1)) "${C_BX}│${C_R}  ${C_P}${C_B}m i k a${C_R}   ${C_M}v${VERSION}${C_R}  ${C_BX}│${C_R}"
-        ctr $((title_r + 2)) "${C_BX}╰──────────────────────╯${C_R}"
+        local menu_r=$((title_r + 4))
 
-        local menu_r=$((title_r + 5))
+        # Draw left avatar
+        draw_avatar "$title_r" "$col_start"
+
+        # Draw right title
+        put "$title_r" $((col_start + 18)) "${C_BX}╭──────────────────────╮${C_R}"
+        put $((title_r + 1)) $((col_start + 18)) "${C_BX}│${C_R}  ${C_P}${C_B}m i k a${C_R}   ${C_M}v${VERSION}${C_R}  ${C_BX}│${C_R}"
+        put $((title_r + 2)) $((col_start + 18)) "${C_BX}╰──────────────────────╯${C_R}"
+
+        # Draw menu items
         for (( i=0; i<n; i++ )); do
             local ri=$((menu_r + i))
             if (( i == sel )); then
-                ctr "$ri" "  ${C_P}▸${C_R} ${C_B}${items[$i]}${C_R}  "
+                put "$ri" $((col_start + 18)) "  ${C_P}▸${C_R} ${C_B}${items[$i]}${C_R}"
             else
-                ctr "$ri" "    ${C_M}${items[$i]}${C_R}    "
+                put "$ri" $((col_start + 18)) "    ${C_M}${items[$i]}${C_R}"
             fi
         done
 
