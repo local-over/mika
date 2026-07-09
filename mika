@@ -121,6 +121,7 @@ leave_alt() {
 cleanup() {
     leave_alt
     stty echo 2>/dev/null
+    rm -f /tmp/mika.lock 2>/dev/null
 }
 trap cleanup EXIT INT TERM
 
@@ -425,6 +426,349 @@ build_install_cmd() {
         snap)    echo "sudo snap install $pkg" ;;
         flatpak) echo "flatpak install -y $pkg" ;;
     esac
+}
+
+build_remove_cmd() {
+    local pkg="$1"
+    local bk=""
+    if [[ -f "$MIKA_DB" ]]; then
+        bk=$(grep "^${pkg}|" "$MIKA_DB" | head -1 | cut -d'|' -f2)
+    fi
+    if [[ -z "$bk" ]]; then
+        for b in "${BACKENDS[@]}"; do
+            case "$b" in
+                apt) dpkg -s "$pkg" &>/dev/null && bk="apt" && break ;;
+                pacman) pacman -Qi "$pkg" &>/dev/null && bk="pacman" && break ;;
+                yay) yay -Qi "$pkg" &>/dev/null && bk="yay" && break ;;
+                snap) snap list "$pkg" &>/dev/null && bk="snap" && break ;;
+                flatpak) flatpak info "$pkg" &>/dev/null && bk="flatpak" && break ;;
+            esac
+        done
+    fi
+    [[ -z "$bk" ]] && bk="${BACKENDS[0]}"
+    case "$bk" in
+        apt)     echo "sudo apt remove -y $pkg" ;;
+        pacman)  echo "sudo pacman -Rns --noconfirm $pkg" ;;
+        yay)     echo "yay -Rns --noconfirm $pkg" ;;
+        snap)    echo "sudo snap remove $pkg" ;;
+        flatpak) echo "flatpak uninstall -y $pkg" ;;
+    esac
+}
+
+check_mika_lock() {
+    local lockfile="/tmp/mika.lock"
+    while true; do
+        if [[ -f "$lockfile" ]]; then
+            local l_pid l_action
+            IFS='|' read -r l_pid l_action < "$lockfile" 2>/dev/null
+            if kill -0 "$l_pid" 2>/dev/null; then
+                load_saved_theme
+                enter_alt
+                cls; get_size
+                local bw=50
+                local bc=$(( (COLS - bw) / 2 ))
+                local br=$(( (ROWS - 8) / 2 ))
+                box "$br" "$bc" "$bw" 8
+                box_text "$br" "$bc" 1 2 "${C_E}${C_B}Mika Lock Active${C_R}"
+                box_text "$br" "$bc" 3 2 "${C_T}Mika is already active (PID: ${l_pid})${C_R}"
+                box_text "$br" "$bc" 4 2 "${C_M}Action: ${l_action}${C_R}"
+                box_text "$br" "$bc" 6 2 "${C_A}1) Wait  2) Force Terminate  3) Exit${C_R}"
+                
+                local choice=""
+                while [[ "$choice" != "1" && "$choice" != "2" && "$choice" != "3" ]]; do
+                    choice=$(read_key)
+                done
+                
+                if [[ "$choice" == "1" ]]; then
+                    leave_alt
+                    sleep 2
+                    continue
+                elif [[ "$choice" == "2" ]]; then
+                    kill -9 "$l_pid" 2>/dev/null
+                    rm -f "$lockfile"
+                    leave_alt
+                    break
+                elif [[ "$choice" == "3" ]]; then
+                    leave_alt
+                    exit 0
+                fi
+            else
+                rm -f "$lockfile"
+            fi
+        fi
+        break
+    done
+    echo "$$|${*:-Interactive Mode}" > "$lockfile"
+}
+
+check_apt_lock() {
+    while true; do
+        local locked=0
+        if command -v fuser &>/dev/null; then
+            if fuser /var/lib/dpkg/lock-frontend &>/dev/null || fuser /var/lib/apt/lists/lock &>/dev/null; then
+                locked=1
+            fi
+        else
+            if pgrep -x "apt|apt-get|dpkg" &>/dev/null; then
+                locked=1
+            fi
+        fi
+        
+        if [[ $locked -eq 1 ]]; then
+            local apt_pids=""
+            if command -v fuser &>/dev/null; then
+                apt_pids=$(fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock 2>/dev/null | tr ' ' '\n' | grep -v "^$" | sort -u | tr '\n' ' ')
+            fi
+            if [[ -z "$apt_pids" ]]; then
+                apt_pids=$(pgrep -x "apt|apt-get|dpkg" | tr '\n' ' ')
+            fi
+            
+            load_saved_theme
+            enter_alt
+            cls; get_size
+            local bw=50
+            local bc=$(( (COLS - bw) / 2 ))
+            local br=$(( (ROWS - 8) / 2 ))
+            box "$br" "$bc" "$bw" 8
+            box_text "$br" "$bc" 1 2 "${C_E}${C_B}APT Lock Active${C_R}"
+            box_text "$br" "$bc" 3 2 "${C_T}System package manager (APT) is locked!${C_R}"
+            box_text "$br" "$bc" 4 2 "${C_M}PIDs: ${apt_pids}${C_R}"
+            box_text "$br" "$bc" 6 2 "${C_A}1) Wait  2) Terminate running APT  3) Exit${C_R}"
+            
+            local choice=""
+            while [[ "$choice" != "1" && "$choice" != "2" && "$choice" != "3" ]]; do
+                choice=$(read_key)
+            done
+            
+            if [[ "$choice" == "1" ]]; then
+                leave_alt
+                sleep 2
+                continue
+            elif [[ "$choice" == "2" ]]; then
+                leave_alt
+                sudo kill -9 $apt_pids 2>/dev/null
+                sleep 1
+                continue
+            elif [[ "$choice" == "3" ]]; then
+                leave_alt
+                exit 0
+            fi
+        fi
+        break
+    done
+}
+
+handle_repo_addition() {
+    local pkg="$1"
+    local bk="$2"
+    [[ "$bk" != "apt" ]] && return 0
+    
+    local repo_file=""
+    local deb_line=""
+    local key_cmd=""
+    
+    case "$pkg" in
+        cloudflare-warp)
+            repo_file="/etc/apt/sources.list.d/cloudflare-warp.list"
+            local dist
+            if command -v lsb_release &>/dev/null; then
+                dist=$(lsb_release -cs)
+            elif [[ -f /etc/os-release ]]; then
+                dist=$(grep VERSION_CODENAME /etc/os-release | cut -d= -f2)
+            fi
+            [[ -z "$dist" ]] && dist="jammy"
+            deb_line="deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $dist main"
+            key_cmd="sudo mkdir -p /usr/share/keyrings && curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg"
+            ;;
+        vscode|code)
+            repo_file="/etc/apt/sources.list.d/vscode.list"
+            deb_line="deb [arch=amd64,arm64,armhf signed-by=/usr/share/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main"
+            key_cmd="sudo mkdir -p /usr/share/keyrings && curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --yes --dearmor --output /usr/share/keyrings/packages.microsoft.gpg"
+            ;;
+    esac
+    
+    [[ -z "$repo_file" ]] && return 0
+    [[ -f "$repo_file" ]] && return 0
+    
+    local ans="n"
+    if [[ $ALT_SCREEN -eq 1 ]]; then
+        local bw=55
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - 7) / 2 ))
+        box "$br" "$bc" "$bw" 7
+        box_text "$br" "$bc" 1 2 "${C_W}${C_B}Third-party Repository Required${C_R}"
+        box_text "$br" "$bc" 3 2 "${C_T}Package requires third-party repo. Add it now?${C_R}"
+        box_text "$br" "$bc" 5 2 "${C_A}Y) Yes  N) No${C_R}"
+        
+        while [[ "$ans" != "y" && "$ans" != "n" ]]; do
+            ans=$(read_key | tr '[:upper:]' '[:lower:]')
+        done
+    else
+        echo -e "  ${C_W}[!] Package requires third-party repo.${C_R}"
+        read -p "  Add it now? (Y/N): " raw_ans
+        ans=$(echo "$raw_ans" | tr '[:upper:]' '[:lower:]')
+    fi
+    
+    if [[ "$ans" == "y" ]]; then
+        local was_alt=$ALT_SCREEN
+        [[ $was_alt -eq 1 ]] && leave_alt
+        
+        echo "  Adding keys and repository..."
+        eval "$key_cmd"
+        echo "$deb_line" | sudo tee "$repo_file" >/dev/null
+        echo "  Updating apt package list..."
+        sudo apt update
+        
+        [[ $was_alt -eq 1 ]] && { enter_alt; cls; get_size; }
+        
+        mkdir -p "$HOME/.mika" 2>/dev/null
+        echo "${pkg}|${repo_file}" >> "$HOME/.mika/repo_tracking"
+        return 0
+    else
+        return 1
+    fi
+}
+
+handle_repo_removal() {
+    local pkg="$1"
+    local tracking_file="$HOME/.mika/repo_tracking"
+    [[ ! -f "$tracking_file" ]] && return
+    
+    local repo_files
+    repo_files=$(grep "^${pkg}|" "$tracking_file" | cut -d'|' -f2)
+    
+    for repo_file in $repo_files; do
+        local other_pkgs
+        other_pkgs=$(grep "|${repo_file}$" "$tracking_file" | grep -v "^${pkg}|" | cut -d'|' -f1)
+        
+        local keep=0
+        for opkg in $other_pkgs; do
+            if grep -q "^${opkg}|" "$MIKA_DB" 2>/dev/null; then
+                keep=1
+                break
+            fi
+        done
+        
+        if [[ $keep -eq 0 ]]; then
+            if [[ -f "$repo_file" ]]; then
+                sudo rm -f "$repo_file"
+            fi
+        fi
+    done
+    
+    local temp
+    temp=$(mktemp)
+    grep -v "^${pkg}|" "$tracking_file" > "$temp" 2>/dev/null
+    mv "$temp" "$tracking_file"
+}
+
+screen_updates_manager() {
+    local choices=("Full System Upgrade" "Check for Mika Self-Update")
+    local n=${#choices[@]}
+    local sel=0
+
+    while true; do
+        cls; get_size
+        local bw=50
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - n - 6) / 2 ))
+        local total_h=$(( n + 5 ))
+
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Updates & Upgrades${C_R}"
+
+        for (( i=0; i<n; i++ )); do
+            local ri=$((br + 3 + i))
+            if (( i == sel )); then
+                put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${choices[$i]}${C_R}$(printf '%*s' $((bw - ${#choices[$i]} - 6)) '')${C_R}"
+            else
+                put "$ri" $((bc + 2)) "   ${C_T}${choices[$i]}${C_R}$(printf '%*s' $((bw - ${#choices[$i]} - 6)) '')"
+            fi
+        done
+
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter select · q back${C_R}"
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            enter)
+                if (( sel == 0 )); then
+                    local cmd=""
+                    for bk in "${BACKENDS[@]}"; do
+                        case "$bk" in
+                            apt)     cmd="${cmd:+$cmd && }sudo apt update && sudo apt upgrade -y" ;;
+                            pacman)  cmd="${cmd:+$cmd && }sudo pacman -Syu --noconfirm" ;;
+                            yay)     cmd="${cmd:+$cmd && }yay -Syu --noconfirm" ;;
+                            snap)    cmd="${cmd:+$cmd && }sudo snap refresh" ;;
+                            flatpak) cmd="${cmd:+$cmd && }flatpak update -y" ;;
+                        esac
+                    done
+                    if [[ -n "$cmd" ]]; then
+                        cls
+                        run_with_spinner "$cmd" "Running System Upgrade"
+                    fi
+                elif (( sel == 1 )); then
+                    cls
+                    box "$br" "$bc" "$bw" 5
+                    box_text "$br" "$bc" 1 2 "${C_P}Checking for updates...${C_R}"
+                    
+                    local json tag
+                    json=$(curl -sL "https://api.github.com/repos/local-over/mika/releases/latest" 2>/dev/null)
+                    tag=$(echo "$json" | grep '"tag_name"' | head -1 | sed 's/.*"\(v\?[^"]*\)".*/\1/')
+                    local clean_tag="${tag#v}"
+                    
+                    if [[ -z "$tag" ]]; then
+                        box_clear "$br" "$bc" "$bw" 5
+                        box_text "$br" "$bc" 2 2 "${C_E}Could not fetch latest release.${C_R}"
+                        box_text "$br" "$bc" 3 2 "${C_M}Press any key...${C_R}"
+                        read_key >/dev/null
+                    elif [[ "$clean_tag" == "$VERSION" ]]; then
+                        box_clear "$br" "$bc" "$bw" 5
+                        box_text "$br" "$bc" 2 2 "${C_OK}Mika is up to date (v$VERSION).${C_R}"
+                        box_text "$br" "$bc" 3 2 "${C_M}Press any key...${C_R}"
+                        read_key >/dev/null
+                    else
+                        box_clear "$br" "$bc" "$bw" 5
+                        box_text "$br" "$bc" 1 2 "${C_P}New version available: v$clean_tag${C_R}"
+                        box_text "$br" "$bc" 2 2 "Current: v$VERSION"
+                        box_text "$br" "$bc" 3 2 "Update now? (y/n)"
+                        
+                        local ans=""
+                        while [[ "$ans" != "y" && "$ans" != "n" ]]; do
+                            ans=$(read_key)
+                        done
+                        
+                        if [[ "$ans" == "y" ]]; then
+                            local dl_url=""
+                            dl_url=$(echo "$json" | grep -E '"(name|browser_download_url)"' | paste - - | grep -E '"name"\s*:\s*"mika"' | sed 's/.*"browser_download_url"\s*:\s*"\([^"]*\)".*/\1/')
+                            if [[ -z "$dl_url" ]]; then
+                                dl_url="https://github.com/local-over/mika/releases/latest/download/mika"
+                            fi
+                            
+                            box_clear "$br" "$bc" "$bw" 5
+                            box_text "$br" "$bc" 2 2 "${C_P}Downloading...${C_R}"
+                            
+                            local dest="$HOME/.local/bin/mika"
+                            if curl -sL "$dl_url" -o "$dest"; then
+                                chmod +x "$dest"
+                                box_clear "$br" "$bc" "$bw" 5
+                                box_text "$br" "$bc" 2 2 "${C_OK}Successfully updated to v$clean_tag!${C_R}"
+                                box_text "$br" "$bc" 3 2 "${C_M}Press any key...${C_R}"
+                                read_key >/dev/null
+                            else
+                                box_clear "$br" "$bc" "$bw" 5
+                                box_text "$br" "$bc" 2 2 "${C_E}Download failed.${C_R}"
+                                box_text "$br" "$bc" 3 2 "${C_M}Press any key...${C_R}"
+                                read_key >/dev/null
+                            fi
+                        fi
+                    fi
+                fi
+                ;;
+            q|esc) return ;;
+        esac
+    done
 }
 
 run_with_spinner() {
@@ -773,6 +1117,7 @@ screen_installed_manager() {
                         cls
                         run_with_spinner "$cmd" "Uninstalling ${cur_name}"
                         db_remove "$cur_name" "$cur_bk"
+                        handle_repo_removal "$cur_name"
                     fi
                     break 2 # Reload list
                     ;;
@@ -1159,11 +1504,13 @@ screen_results() {
                 if [[ "$cur_bk" == "github" ]]; then
                     github_install_repo "$cur_name"
                 else
-                    local cmd
-                    cmd=$(build_install_cmd "$cur_bk" "$cur_name")
-                    [[ -z "$cmd" ]] && continue
-                    cls
-                    run_with_spinner "$cmd" "Installing ${cur_name} (${cur_bk})" "$cur_name" "$cur_bk" "app"
+                    if handle_repo_addition "$cur_name" "$cur_bk"; then
+                        local cmd
+                        cmd=$(build_install_cmd "$cur_bk" "$cur_name")
+                        [[ -z "$cmd" ]] && continue
+                        cls
+                        run_with_spinner "$cmd" "Installing ${cur_name} (${cur_bk})" "$cur_name" "$cur_bk" "app"
+                    fi
                 fi
                 cls
                 break
@@ -1198,7 +1545,7 @@ screen_results() {
 # ═══════════════════════════════════════════
 
 screen_main() {
-    local items=("Search & Install" "Manage Installed Apps" "Services & Daemons" "GitHub Repositories" "Logs" "Settings & Backends" "Quit")
+    local items=("Search & Install" "Manage Installed Apps" "Services & Daemons" "GitHub Repositories" "Updates & Upgrades" "Logs" "Settings & Backends" "Quit")
     local n=${#items[@]}
     local sel=0
 
@@ -1271,9 +1618,10 @@ screen_main() {
                     1) screen_installed_manager ;;
                     2) screen_services ;;
                     3) screen_github ;;
-                    4) screen_logs ;;
-                    5) screen_settings ;;
-                    6) return ;;
+                    4) screen_updates_manager ;;
+                    5) screen_logs ;;
+                    6) screen_settings ;;
+                    7) return ;;
                 esac
                 ;;
             q) return ;;
@@ -1333,6 +1681,8 @@ show_help() {
 # ═══════════════════════════════════════════
 
 main() {
+    check_mika_lock "$@"
+    check_apt_lock
     load_saved_theme
     detect_backends
 
@@ -1358,11 +1708,13 @@ main() {
             done
             pkg="${pkg## }"
             if [[ -n "$bk" ]]; then
-                local cmd
-                cmd=$(build_install_cmd "$bk" "$pkg")
-                enter_alt; cls; get_size
-                run_with_spinner "$cmd" "Installing ${pkg} (${bk})" "$pkg" "$bk" "app"
-                leave_alt
+                if handle_repo_addition "$pkg" "$bk"; then
+                    local cmd
+                    cmd=$(build_install_cmd "$bk" "$pkg")
+                    enter_alt; cls; get_size
+                    run_with_spinner "$cmd" "Installing ${pkg} (${bk})" "$pkg" "$bk" "app"
+                    leave_alt
+                fi
             else
                 quick_mode "$pkg"
             fi
@@ -1382,6 +1734,7 @@ main() {
             db_remove "$pkg" "pacman"
             db_remove "$pkg" "snap"
             db_remove "$pkg" "flatpak"
+            handle_repo_removal "$pkg"
             leave_alt
             ;;
         services)
