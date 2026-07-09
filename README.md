@@ -21,7 +21,7 @@ Mika is a clean, themed CLI package manager wrapper that unifies package mainten
 ## Installation
 
 ```bash
-curl -sL https://raw.githubusercontent.com/local-over/mika/main/install.sh | bash
+curl -sL https://raw.githubusercontent.com/local-over/mika/master/install.sh | bash
 ```
 
 *Ensure `~/.local/bin` is in your `$PATH`.*
