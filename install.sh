@@ -67,10 +67,16 @@ else
 fi
 chmod +x "$INSTALL_BIN/mika"
 
-# Also copy themes if installing from local directory
+# Also copy themes and logo if installing from local directory
+mkdir -p "$HOME/.mika/themes"
 if [ -d "./themes" ]; then
-    mkdir -p "$HOME/.mika/themes"
     cp -r ./themes/* "$HOME/.mika/themes/" 2>/dev/null || true
+fi
+if [ -f "./landing/logo.png" ]; then
+    cp "./landing/logo.png" "$HOME/.mika/logo.png" 2>/dev/null || true
+else
+    # Grab logo from github if run as a remote script
+    curl -sL "https://raw.githubusercontent.com/local-over/mika/master/landing/logo.png" -o "$HOME/.mika/logo.png" 2>/dev/null || true
 fi
 
 echo -e "  ${C_OK}✓ Successfully installed Mika!${C_R}"
