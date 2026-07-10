@@ -13,10 +13,12 @@ MIKA_DIR="${MIKA_DIR:-$HOME/.mika}"
 MIKA_LOGS="$MIKA_DIR/logs"
 MIKA_CONF="$MIKA_DIR/config"
 MIKA_DB="$MIKA_DIR/installed_db"
+MIKA_EXCEPTIONS="$MIKA_DIR/exceptions"
 LOG_FILE=""
 
 mkdir -p "$MIKA_LOGS" 2>/dev/null
 touch "$MIKA_DB" 2>/dev/null
+touch "$MIKA_EXCEPTIONS" 2>/dev/null
 
 # ═══════════════════════════════════════════
 #  Themes  (real palettes)
@@ -79,16 +81,31 @@ apply_theme() {
     C_BG="\033[48;5;${T_BG}m"
 }
 
-load_saved_theme() {
+get_config_val() {
+    local key="$1"
     if [[ -f "$MIKA_CONF" ]]; then
-        local saved
-        saved=$(grep '^theme=' "$MIKA_CONF" 2>/dev/null | cut -d= -f2)
-        [[ -n "$saved" && -n "${THEME_DATA[$saved]+x}" ]] && CURRENT_THEME="$saved"
+        grep "^${key}=" "$MIKA_CONF" 2>/dev/null | cut -d= -f2
     fi
+}
+
+set_config_val() {
+    local key="$1" val="$2"
+    touch "$MIKA_CONF" 2>/dev/null
+    local temp
+    temp=$(mktemp)
+    grep -v "^${key}=" "$MIKA_CONF" > "$temp" 2>/dev/null
+    echo "${key}=${val}" >> "$temp"
+    mv "$temp" "$MIKA_CONF"
+}
+
+load_saved_theme() {
+    local saved
+    saved=$(get_config_val "theme")
+    [[ -n "$saved" && -n "${THEME_DATA[$saved]+x}" ]] && CURRENT_THEME="$saved"
     apply_theme "$CURRENT_THEME"
 }
 
-save_theme() { echo "theme=$1" > "$MIKA_CONF"; }
+save_theme() { set_config_val "theme" "$1"; }
 
 # ═══════════════════════════════════════════
 #  Terminal Management
@@ -420,6 +437,209 @@ db_remove() {
     fi
 }
 
+is_installed() {
+    local pname="$1" bk="$2"
+    if [[ -f "$MIKA_DB" ]]; then
+        if grep -q "^${pname}|${bk}|" "$MIKA_DB"; then
+            return 0
+        fi
+    fi
+    case "$bk" in
+        apt)
+            dpkg-query -W -f='${Status}' "$pname" 2>/dev/null | grep -q "ok installed" && return 0
+            ;;
+        pacman|yay)
+            pacman -Qi "$pname" &>/dev/null && return 0
+            ;;
+        flatpak)
+            flatpak info "$pname" &>/dev/null && return 0
+            ;;
+        snap)
+            snap list "$pname" &>/dev/null && return 0
+            ;;
+    esac
+    return 1
+}
+
+load_exceptions() {
+    if [[ -f "$MIKA_EXCEPTIONS" ]]; then
+        grep -v '^#' "$MIKA_EXCEPTIONS" | grep -v '^$'
+    fi
+}
+
+get_upgrade_dry_run_info() {
+    local total_size_mb=0
+    if command -v apt-get &>/dev/null; then
+        local apt_out
+        apt_out=$(apt-get upgrade -y --dry-run 2>/dev/null)
+        local size_str
+        size_str=$(echo "$apt_out" | grep -o -E "Need to get [0-9./]+[[:space:]]*(kB|KB|MB|GB|B) of archives" | head -1)
+        if [[ -n "$size_str" ]]; then
+            local num unit
+            num=$(echo "$size_str" | awk '{print $4}')
+            unit=$(echo "$size_str" | awk '{print $5}')
+            if [[ "$num" == */* ]]; then
+                num=$(echo "$num" | cut -d/ -f1)
+            fi
+            total_size_mb=$(awk -v size="$total_size_mb" -v num="$num" -v unit="$unit" '
+                BEGIN {
+                    val = num + 0;
+                    if (unit ~ /[kK]/) val = val / 1024;
+                    else if (unit ~ /[gG]/) val = val * 1024;
+                    else if (unit ~ /[bB]/ && unit !~ /[mMgGkK]/) val = val / (1024*1024);
+                    print size + val;
+                }
+            ')
+        fi
+    fi
+
+    if command -v pacman &>/dev/null; then
+        local pac_out
+        pac_out=$(pacman -Syup 2>/dev/null)
+        local size_str
+        size_str=$(echo "$pac_out" | grep -i "Total Download Size:" | head -1)
+        if [[ -n "$size_str" ]]; then
+            local num unit
+            num=$(echo "$size_str" | awk '{print $4}')
+            unit=$(echo "$size_str" | awk '{print $5}')
+            total_size_mb=$(awk -v size="$total_size_mb" -v num="$num" -v unit="$unit" '
+                BEGIN {
+                    val = num + 0;
+                    if (unit ~ /[kK]/) val = val / 1024;
+                    else if (unit ~ /[gG]/) val = val * 1024;
+                    else if (unit ~ /[bB]/ && unit !~ /[mMgGkK]/) val = val / (1024*1024);
+                    print size + val;
+                }
+            ')
+        fi
+    fi
+
+    total_size_mb=$(printf "%.1f" "$total_size_mb" 2>/dev/null || echo "0.0")
+    echo "$total_size_mb"
+}
+
+get_pkg_upgrade_size_info() {
+    local pkgs=("$@")
+    local total_size_mb=0
+    local apt_pkgs=()
+    local pacman_pkgs=()
+    
+    for pkg_info in "${pkgs[@]}"; do
+        local name="${pkg_info%|*}"
+        local bk="${pkg_info#*|}"
+        if [[ "$bk" == "apt" ]]; then
+            apt_pkgs+=("$name")
+        elif [[ "$bk" == "pacman" || "$bk" == "yay" ]]; then
+            pacman_pkgs+=("$name")
+        fi
+    done
+    
+    if [[ ${#apt_pkgs[@]} -gt 0 ]]; then
+        local apt_out
+        apt_out=$(apt-get install --only-upgrade -y --dry-run "${apt_pkgs[@]}" 2>/dev/null)
+        local size_str
+        size_str=$(echo "$apt_out" | grep -o -E "Need to get [0-9./]+[[:space:]]*(kB|KB|MB|GB|B) of archives" | head -1)
+        if [[ -n "$size_str" ]]; then
+            local num unit
+            num=$(echo "$size_str" | awk '{print $4}')
+            unit=$(echo "$size_str" | awk '{print $5}')
+            if [[ "$num" == */* ]]; then
+                num=$(echo "$num" | cut -d/ -f1)
+            fi
+            total_size_mb=$(awk -v size="$total_size_mb" -v num="$num" -v unit="$unit" '
+                BEGIN {
+                    val = num + 0;
+                    if (unit ~ /[kK]/) val = val / 1024;
+                    else if (unit ~ /[gG]/) val = val * 1024;
+                    else if (unit ~ /[bB]/ && unit !~ /[mMgGkK]/) val = val / (1024*1024);
+                    print size + val;
+                }
+            ')
+        fi
+    fi
+    
+    if [[ ${#pacman_pkgs[@]} -gt 0 ]]; then
+        local pac_out
+        pac_out=$(pacman -Syup "${pacman_pkgs[@]}" 2>/dev/null)
+        local size_str
+        size_str=$(echo "$pac_out" | grep -i "Total Download Size:" | head -1)
+        if [[ -n "$size_str" ]]; then
+            local num unit
+            num=$(echo "$size_str" | awk '{print $4}')
+            unit=$(echo "$size_str" | awk '{print $5}')
+            total_size_mb=$(awk -v size="$total_size_mb" -v num="$num" -v unit="$unit" '
+                BEGIN {
+                    val = num + 0;
+                    if (unit ~ /[kK]/) val = val / 1024;
+                    else if (unit ~ /[gG]/) val = val * 1024;
+                    else if (unit ~ /[bB]/ && unit !~ /[mMgGkK]/) val = val / (1024*1024);
+                    print size + val;
+                }
+            ')
+        fi
+    fi
+    
+    total_size_mb=$(printf "%.1f" "$total_size_mb" 2>/dev/null || echo "0.0")
+    echo "$total_size_mb"
+}
+
+format_download_time() {
+    local size_mb="$1"
+    local speed=5
+    local time_sec
+    time_sec=$(awk -v size="$size_mb" -v spd="$speed" 'BEGIN { print int(size / spd) }')
+    if (( time_sec < 60 )); then
+        echo "${time_sec}s (at 5MB/s)"
+    else
+        local mins=$(( time_sec / 60 ))
+        local secs=$(( time_sec % 60 ))
+        echo "${mins}m ${secs}s (at 5MB/s)"
+    fi
+}
+
+sync_exceptions() {
+    local excs=()
+    if [[ -f "$MIKA_EXCEPTIONS" ]]; then
+        mapfile -t excs < <(load_exceptions)
+    fi
+    if command -v apt-mark &>/dev/null; then
+        for pkg in "${excs[@]}"; do
+            sudo apt-mark hold "$pkg" &>/dev/null
+        done
+    fi
+    if command -v flatpak &>/dev/null; then
+        for pkg in "${excs[@]}"; do
+            flatpak mask "$pkg" &>/dev/null
+        done
+    fi
+}
+
+update_cron_schedule() {
+    local freq="$1"
+    local mika_path
+    mika_path=$(readlink -f "$0" 2>/dev/null || which mika 2>/dev/null || echo "$HOME/.local/bin/mika")
+    local temp_cron
+    temp_cron=$(mktemp)
+    crontab -l 2>/dev/null | grep -v "$mika_path upgrade-silent" > "$temp_cron"
+    case "$freq" in
+        daily)
+            echo "0 2 * * * \"$mika_path\" upgrade-silent >/dev/null 2>&1" >> "$temp_cron"
+            ;;
+        weekly)
+            echo "0 2 * * 0 \"$mika_path\" upgrade-silent >/dev/null 2>&1" >> "$temp_cron"
+            ;;
+        monthly)
+            echo "0 2 1 * * \"$mika_path\" upgrade-silent >/dev/null 2>&1" >> "$temp_cron"
+            ;;
+    esac
+    if [[ -s "$temp_cron" ]]; then
+        crontab "$temp_cron" 2>/dev/null
+    else
+        crontab -r 2>/dev/null
+    fi
+    rm -f "$temp_cron"
+}
+
 # ═══════════════════════════════════════════
 #  Install / Remove
 # ═══════════════════════════════════════════
@@ -464,11 +684,21 @@ build_remove_cmd() {
 
 check_mika_lock() {
     local lockfile="/tmp/mika.lock"
+    local is_silent=0
+    for arg in "$@"; do
+        if [[ "$arg" == "upgrade-silent" ]]; then
+            is_silent=1
+        fi
+    done
+
     while true; do
         if [[ -f "$lockfile" ]]; then
             local l_pid l_action
             IFS='|' read -r l_pid l_action < "$lockfile" 2>/dev/null
             if kill -0 "$l_pid" 2>/dev/null; then
+                if [[ $is_silent -eq 1 ]]; then
+                    exit 1
+                fi
                 load_saved_theme
                 enter_alt
                 cls; get_size
@@ -669,8 +899,204 @@ handle_repo_removal() {
     mv "$temp" "$tracking_file"
 }
 
+screen_upgrade_installed_apps() {
+    cls; get_size
+    local bw=50
+    local bc=$(( (COLS - bw) / 2 ))
+    local br=$(( (ROWS - 7) / 2 ))
+    box "$br" "$bc" "$bw" 7
+    box_text "$br" "$bc" 1 2 "${C_P}${C_B}Upgrade Mika-Installed Apps${C_R}"
+    box_text "$br" "$bc" 3 2 "${C_P}Scanning for updates...${C_R}"
+
+    local up_names=()
+    local up_backs=()
+    
+    if [[ -f "$MIKA_DB" ]]; then
+        while IFS='|' read -r name bk type date; do
+            [[ -z "$name" ]] && continue
+            local is_upgradable=0
+            case "$bk" in
+                apt)
+                    if apt list --upgradable "$name" 2>/dev/null | grep -Fq "$name"; then
+                        is_upgradable=1
+                    fi
+                    ;;
+                pacman)
+                    if pacman -Qu "$name" &>/dev/null; then
+                        is_upgradable=1
+                    fi
+                    ;;
+                yay)
+                    if yay -Qu "$name" &>/dev/null; then
+                        is_upgradable=1
+                    fi
+                    ;;
+                snap)
+                    if snap refresh --list 2>/dev/null | grep -q "$name"; then
+                        is_upgradable=1
+                    fi
+                    ;;
+                flatpak)
+                    if flatpak update --dry-run 2>/dev/null | grep -q "$name"; then
+                        is_upgradable=1
+                    fi
+                    ;;
+            esac
+            if [[ $is_upgradable -eq 1 ]]; then
+                up_names+=("$name")
+                up_backs+=("$bk")
+            fi
+        done < "$MIKA_DB"
+    fi
+
+    local n=${#up_names[@]}
+    if (( n == 0 )); then
+        box_clear "$br" "$bc" "$bw" 7
+        box_text "$br" "$bc" 3 2 "${C_OK}All Mika apps are up to date!${C_R}"
+        box_text "$br" "$bc" 5 2 "${C_M}Press any key...${C_R}"
+        read_key >/dev/null
+        return
+    fi
+
+    local choices=("Upgrade All Mika Apps")
+    for (( i=0; i<n; i++ )); do
+        choices+=("Upgrade ${up_names[$i]} (${up_backs[$i]})")
+    done
+
+    local sel=0
+    local cn=${#choices[@]}
+    while true; do
+        cls; get_size
+        local bw_menu=55
+        local bc_menu=$(( (COLS - bw_menu) / 2 ))
+        local br_menu=$(( (ROWS - cn - 6) / 2 ))
+        (( br_menu < 1 )) && br_menu=1
+        local total_h=$(( cn + 5 ))
+
+        box "$br_menu" "$bc_menu" "$bw_menu" "$total_h"
+        box_text "$br_menu" "$bc_menu" 1 2 "${C_P}${C_B}Upgradable Mika Apps${C_R}"
+
+        for (( i=0; i<cn; i++ )); do
+            local ri=$((br_menu + 3 + i))
+            if (( i == sel )); then
+                put "$ri" $((bc_menu + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${choices[$i]}${C_R}$(printf '%*s' $((bw_menu - ${#choices[$i]} - 6)) '')${C_R}"
+            else
+                put "$ri" $((bc_menu + 2)) "   ${C_T}${choices[$i]}${C_R}$(printf '%*s' $((bw_menu - ${#choices[$i]} - 6)) '')"
+            fi
+        done
+
+        box_text "$br_menu" "$bc_menu" $((total_h - 2)) 2 "${C_M}↑↓ move · enter select · q back${C_R}"
+
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < cn - 1 )) && (( sel++ )) ;;
+            q|esc) return ;;
+            enter)
+                if (( sel == 0 )); then
+                    # Get size info
+                    cls; get_size
+                    local bw_info=50
+                    local bc_info=$(( (COLS - bw_info) / 2 ))
+                    local br_info=$(( (ROWS - 6) / 2 ))
+                    box "$br_info" "$bc_info" "$bw_info" 6
+                    box_text "$br_info" "$bc_info" 2 2 "${C_P}Calculating download size...${C_R}"
+                    
+                    local pkgs_info=()
+                    for (( i=0; i<n; i++ )); do
+                        pkgs_info+=("${up_names[$i]}|${up_backs[$i]}")
+                    done
+                    
+                    local size_mb
+                    size_mb=$(get_pkg_upgrade_size_info "${pkgs_info[@]}")
+                    local est_time
+                    est_time=$(format_download_time "$size_mb")
+                    
+                    box_clear "$br_info" "$bc_info" "$bw_info" 6
+                    box "$br_info" "$bc_info" "$bw_info" 7
+                    box_text "$br_info" "$bc_info" 1 2 "${C_P}${C_B}Upgrade Info${C_R}"
+                    box_text "$br_info" "$bc_info" 3 2 "${C_T}Need to download: ${C_OK}${size_mb} MB${C_R}"
+                    box_text "$br_info" "$bc_info" 4 2 "${C_T}Est. Time:       ${C_OK}${est_time}${C_R}"
+                    box_text "$br_info" "$bc_info" 5 2 "${C_W}Do you want to proceed? (Y/N)${C_R}"
+                    
+                    local ans=""
+                    while [[ "$ans" != "y" && "$ans" != "n" ]]; do
+                        ans=$(read_key | tr '[:upper:]' '[:lower:]')
+                    done
+                    
+                    if [[ "$ans" == "y" ]]; then
+                        sync_exceptions
+                        for (( i=0; i<n; i++ )); do
+                            local name="${up_names[$i]}"
+                            local bk="${up_backs[$i]}"
+                            local cmd=""
+                            case "$bk" in
+                                apt)     cmd="sudo apt install --only-upgrade -y $name" ;;
+                                pacman)  cmd="sudo pacman -S --noconfirm $name" ;;
+                                yay)     cmd="yay -S --noconfirm $name" ;;
+                                snap)    cmd="sudo snap refresh $name" ;;
+                                flatpak) cmd="flatpak update -y $name" ;;
+                            esac
+                            if [[ -n "$cmd" ]]; then
+                                cls
+                                run_with_spinner "$cmd" "Upgrading $name ($bk)"
+                            fi
+                        done
+                    fi
+                    return
+                else
+                    local idx=$(( sel - 1 ))
+                    local name="${up_names[$idx]}"
+                    local bk="${up_backs[$idx]}"
+                    
+                    cls; get_size
+                    local bw_info=50
+                    local bc_info=$(( (COLS - bw_info) / 2 ))
+                    local br_info=$(( (ROWS - 6) / 2 ))
+                    box "$br_info" "$bc_info" "$bw_info" 6
+                    box_text "$br_info" "$bc_info" 2 2 "${C_P}Calculating download size...${C_R}"
+                    
+                    local size_mb
+                    size_mb=$(get_pkg_upgrade_size_info "${name}|${bk}")
+                    local est_time
+                    est_time=$(format_download_time "$size_mb")
+                    
+                    box_clear "$br_info" "$bc_info" "$bw_info" 6
+                    box "$br_info" "$bc_info" "$bw_info" 7
+                    box_text "$br_info" "$bc_info" 1 2 "${C_P}${C_B}Upgrade Info${C_R}"
+                    box_text "$br_info" "$bc_info" 3 2 "${C_T}Need to download: ${C_OK}${size_mb} MB${C_R}"
+                    box_text "$br_info" "$bc_info" 4 2 "${C_T}Est. Time:       ${C_OK}${est_time}${C_R}"
+                    box_text "$br_info" "$bc_info" 5 2 "${C_W}Do you want to proceed? (Y/N)${C_R}"
+                    
+                    local ans=""
+                    while [[ "$ans" != "y" && "$ans" != "n" ]]; do
+                        ans=$(read_key | tr '[:upper:]' '[:lower:]')
+                    done
+                    
+                    if [[ "$ans" == "y" ]]; then
+                        sync_exceptions
+                        local cmd=""
+                        case "$bk" in
+                            apt)     cmd="sudo apt install --only-upgrade -y $name" ;;
+                            pacman)  cmd="sudo pacman -S --noconfirm $name" ;;
+                            yay)     cmd="yay -S --noconfirm $name" ;;
+                            snap)    cmd="sudo snap refresh $name" ;;
+                            flatpak) cmd="flatpak update -y $name" ;;
+                        esac
+                        if [[ -n "$cmd" ]]; then
+                            cls
+                            run_with_spinner "$cmd" "Upgrading $name ($bk)"
+                        fi
+                    fi
+                    return
+                fi
+                ;;
+        esac
+    done
+}
+
 screen_updates_manager() {
-    local choices=("Full System Upgrade" "Check for Mika Self-Update")
+    local choices=("Full System Upgrade" "Upgrade Mika-Installed Apps" "Check for Mika Self-Update" "Advanced Update Settings")
     local n=${#choices[@]}
     local sel=0
 
@@ -701,21 +1127,73 @@ screen_updates_manager() {
             down)  (( sel < n - 1 )) && (( sel++ )) ;;
             enter)
                 if (( sel == 0 )); then
-                    local cmd=""
+                    # Show scanning/updating spinner/box first
+                    cls; get_size
+                    local bw_info=50
+                    local bc_info=$(( (COLS - bw_info) / 2 ))
+                    local br_info=$(( (ROWS - 6) / 2 ))
+                    box "$br_info" "$bc_info" "$bw_info" 6
+                    box_text "$br_info" "$bc_info" 2 2 "${C_P}Updating package databases...${C_R}"
+                    
+                    # Run package database updates first
                     for bk in "${BACKENDS[@]}"; do
                         case "$bk" in
-                            apt)     cmd="${cmd:+$cmd && }sudo apt update && sudo apt upgrade -y" ;;
-                            pacman)  cmd="${cmd:+$cmd && }sudo pacman -Syu --noconfirm" ;;
-                            yay)     cmd="${cmd:+$cmd && }yay -Syu --noconfirm" ;;
-                            snap)    cmd="${cmd:+$cmd && }sudo snap refresh" ;;
-                            flatpak) cmd="${cmd:+$cmd && }flatpak update -y" ;;
+                            apt)     sudo apt update &>/dev/null ;;
+                            pacman)  sudo pacman -Sy &>/dev/null ;;
+                            yay)     yay -Sy &>/dev/null ;;
                         esac
                     done
-                    if [[ -n "$cmd" ]]; then
-                        cls
-                        run_with_spinner "$cmd" "Running System Upgrade"
+                    
+                    box_clear "$br_info" "$bc_info" "$bw_info" 6
+                    box_text "$br_info" "$bc_info" 2 2 "${C_P}Calculating download size...${C_R}"
+                    
+                    local size_mb
+                    size_mb=$(get_upgrade_dry_run_info)
+                    local est_time
+                    est_time=$(format_download_time "$size_mb")
+                    
+                    box_clear "$br_info" "$bc_info" "$bw_info" 6
+                    box "$br_info" "$bc_info" "$bw_info" 7
+                    box_text "$br_info" "$bc_info" 1 2 "${C_P}${C_B}System Upgrade Info${C_R}"
+                    box_text "$br_info" "$bc_info" 3 2 "${C_T}Need to download: ${C_OK}${size_mb} MB${C_R}"
+                    box_text "$br_info" "$bc_info" 4 2 "${C_T}Est. Time:       ${C_OK}${est_time}${C_R}"
+                    box_text "$br_info" "$bc_info" 5 2 "${C_W}Do you want to proceed? (Y/N)${C_R}"
+                    
+                    local ans=""
+                    while [[ "$ans" != "y" && "$ans" != "n" ]]; do
+                        ans=$(read_key | tr '[:upper:]' '[:lower:]')
+                    done
+                    
+                    if [[ "$ans" == "y" ]]; then
+                        sync_exceptions
+                        local cmd=""
+                        local excs=()
+                        if [[ -f "$MIKA_EXCEPTIONS" ]]; then
+                            mapfile -t excs < <(load_exceptions)
+                        fi
+                        local pacman_ignore=""
+                        if [[ ${#excs[@]} -gt 0 ]]; then
+                            local comma_list
+                            comma_list=$(IFS=,; echo "${excs[*]}")
+                            pacman_ignore=" --ignore $comma_list"
+                        fi
+                        for bk in "${BACKENDS[@]}"; do
+                            case "$bk" in
+                                apt)     cmd="${cmd:+$cmd && }sudo apt upgrade -y" ;;
+                                pacman)  cmd="${cmd:+$cmd && }sudo pacman -Syu --noconfirm$pacman_ignore" ;;
+                                yay)     cmd="${cmd:+$cmd && }yay -Syu --noconfirm$pacman_ignore" ;;
+                                snap)    cmd="${cmd:+$cmd && }sudo snap refresh" ;;
+                                flatpak) cmd="${cmd:+$cmd && }flatpak update -y" ;;
+                            esac
+                        done
+                        if [[ -n "$cmd" ]]; then
+                            cls
+                            run_with_spinner "$cmd" "Running System Upgrade"
+                        fi
                     fi
                 elif (( sel == 1 )); then
+                    screen_upgrade_installed_apps
+                elif (( sel == 2 )); then
                     cls
                     box "$br" "$bc" "$bw" 5
                     box_text "$br" "$bc" 1 2 "${C_P}Checking for updates...${C_R}"
@@ -771,9 +1249,207 @@ screen_updates_manager() {
                             fi
                         fi
                     fi
+                elif (( sel == 3 )); then
+                    screen_advanced_update_settings
                 fi
                 ;;
             q|esc) return ;;
+        esac
+    done
+}
+
+screen_advanced_update_settings() {
+    local sel=0
+    while true; do
+        local adv_mode="Toggle Advanced Mode (Disabled)"
+        if [[ "$(get_config_val "advanced_mode")" == "true" ]]; then
+            adv_mode="Toggle Advanced Mode (Enabled)"
+        fi
+        
+        local sched_val
+        sched_val=$(get_config_val "cron_schedule")
+        [[ -z "$sched_val" ]] && sched_val="disabled"
+        local sched_label="Configure Cron Schedule ($sched_val)"
+        
+        local items=(
+            "$adv_mode"
+            "$sched_label"
+            "Manage Exceptions (Block list)"
+        )
+        local n=${#items[@]}
+        
+        cls; get_size
+        local bw=50
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - n - 6) / 2 ))
+        local total_h=$(( n + 5 ))
+        
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Advanced Update Settings${C_R}"
+        
+        for (( i=0; i<n; i++ )); do
+            local ri=$((br + 3 + i))
+            if (( i == sel )); then
+                put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${items[$i]}${C_R}$(printf '%*s' $((bw - ${#items[$i]} - 6)) '')${C_R}"
+            else
+                put "$ri" $((bc + 2)) "   ${C_T}${items[$i]}${C_R}$(printf '%*s' $((bw - ${#items[$i]} - 6)) '')"
+            fi
+        done
+        
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter select · q back${C_R}"
+        
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            q|esc) return ;;
+            enter)
+                if (( sel == 0 )); then
+                    if [[ "$(get_config_val "advanced_mode")" == "true" ]]; then
+                        set_config_val "advanced_mode" "false"
+                    else
+                        set_config_val "advanced_mode" "true"
+                    fi
+                elif (( sel == 1 )); then
+                    screen_configure_cron
+                elif (( sel == 2 )); then
+                    screen_manage_exceptions
+                fi
+                ;;
+        esac
+    done
+}
+
+screen_configure_cron() {
+    local options=("daily" "weekly" "monthly" "disabled")
+    local sel=0
+    local cur_sched
+    cur_sched=$(get_config_val "cron_schedule")
+    [[ -z "$cur_sched" ]] && cur_sched="disabled"
+    
+    for i in "${!options[@]}"; do
+        [[ "${options[$i]}" == "$cur_sched" ]] && sel=$i
+    done
+    
+    local n=${#options[@]}
+    while true; do
+        cls; get_size
+        local bw=45
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - n - 6) / 2 ))
+        local total_h=$(( n + 5 ))
+        
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Configure Cron Schedule${C_R}"
+        
+        for (( i=0; i<n; i++ )); do
+            local ri=$((br + 3 + i))
+            local marker=""
+            [[ "${options[$i]}" == "$cur_sched" ]] && marker=" ${C_OK}●${C_R}"
+            if (( i == sel )); then
+                put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${options[$i]}${C_R}${marker}$(printf '%*s' $((bw - ${#options[$i]} - 8)) '')${C_R}"
+            else
+                put "$ri" $((bc + 2)) "   ${C_T}${options[$i]}${C_R}${marker}$(printf '%*s' $((bw - ${#options[$i]} - 8)) '')"
+            fi
+        done
+        
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter select · q back${C_R}"
+        
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < n - 1 )) && (( sel++ )) ;;
+            q|esc) return ;;
+            enter)
+                local choice="${options[$sel]}"
+                set_config_val "cron_schedule" "$choice"
+                update_cron_schedule "$choice"
+                return
+                ;;
+        esac
+    done
+}
+
+screen_manage_exceptions() {
+    local sel=0
+    while true; do
+        cls; get_size
+        local excs=()
+        if [[ -f "$MIKA_EXCEPTIONS" ]]; then
+            mapfile -t excs < <(load_exceptions)
+        fi
+        local n=${#excs[@]}
+        
+        local items=("+ Add Package to Blocklist")
+        for (( i=0; i<n; i++ )); do
+            items+=("- Remove ${excs[$i]}")
+        done
+        local cn=${#items[@]}
+        
+        local bw=50
+        local bc=$(( (COLS - bw) / 2 ))
+        local br=$(( (ROWS - cn - 6) / 2 ))
+        (( br < 1 )) && br=1
+        local total_h=$(( cn + 5 ))
+        
+        box "$br" "$bc" "$bw" "$total_h"
+        box_text "$br" "$bc" 1 2 "${C_P}${C_B}Manage Exceptions (Block List)${C_R}"
+        
+        for (( i=0; i<cn; i++ )); do
+            local ri=$((br + 3 + i))
+            if (( i == sel )); then
+                put "$ri" $((bc + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${items[$i]}${C_R}$(printf '%*s' $((bw - ${#items[$i]} - 6)) '')${C_R}"
+            else
+                put "$ri" $((bc + 2)) "   ${C_T}${items[$i]}${C_R}$(printf '%*s' $((bw - ${#items[$i]} - 6)) '')"
+            fi
+        done
+        
+        box_text "$br" "$bc" $((total_h - 2)) 2 "${C_M}↑↓ move · enter select · q back${C_R}"
+        
+        local key=$(read_key)
+        case "$key" in
+            up)    (( sel > 0 )) && (( sel-- )) ;;
+            down)  (( sel < cn - 1 )) && (( sel++ )) ;;
+            q|esc) return ;;
+            enter)
+                if (( sel == 0 )); then
+                    local sw=45 sc sr
+                    sc=$(( (COLS - sw) / 2 ))
+                    sr=$(( ROWS / 2 - 2 ))
+                    box "$sr" "$sc" "$sw" 5
+                    box_text "$sr" "$sc" 1 2 "${C_P}${C_B}Add Blocklist Exception${C_R}"
+                    box_text "$sr" "$sc" 3 2 "${C_M}Package:${C_R} "
+                    put $((sr + 3)) $((sc + 11)) ""
+                    tput cnorm
+                    local new_pkg; read -r new_pkg
+                    tput civis
+                    if [[ -n "$new_pkg" ]]; then
+                        mkdir -p "$(dirname "$MIKA_EXCEPTIONS")" 2>/dev/null
+                        echo "$new_pkg" >> "$MIKA_EXCEPTIONS"
+                        if command -v apt-mark &>/dev/null; then
+                            sudo apt-mark hold "$new_pkg" &>/dev/null
+                        fi
+                        if command -v flatpak &>/dev/null; then
+                            flatpak mask "$new_pkg" &>/dev/null
+                        fi
+                    fi
+                    sel=0
+                else
+                    local idx=$(( sel - 1 ))
+                    local del_pkg="${excs[$idx]}"
+                    local temp
+                    temp=$(mktemp)
+                    grep -v -x "$del_pkg" "$MIKA_EXCEPTIONS" > "$temp" 2>/dev/null
+                    mv "$temp" "$MIKA_EXCEPTIONS"
+                    if command -v apt-mark &>/dev/null; then
+                        sudo apt-mark unhold "$del_pkg" &>/dev/null
+                    fi
+                    if command -v flatpak &>/dev/null; then
+                        flatpak unmask "$del_pkg" &>/dev/null
+                    fi
+                    sel=0
+                fi
+                ;;
         esac
     done
 }
@@ -1373,13 +2049,18 @@ screen_logs() {
 # ═══════════════════════════════════════════
 
 screen_settings() {
-    local items=("Choose TUI Theme" "Manage & Install System Backends")
-    local n=${#items[@]}
     local sel=0
 
     while true; do
+        local auto_up_label="Toggle Auto-Update Mika (Disabled)"
+        if [[ "$(get_config_val "auto_update")" == "true" ]]; then
+            auto_up_label="Toggle Auto-Update Mika (Enabled)"
+        fi
+        local items=("Choose TUI Theme" "Manage & Install System Backends" "$auto_up_label")
+        local n=${#items[@]}
+
         cls; get_size
-        local bw=40
+        local bw=45
         local bc=$(( (COLS - bw) / 2 ))
         local br=$(( (ROWS - n - 5) / 2 ))
         local total_h=$(( n + 5 ))
@@ -1405,8 +2086,14 @@ screen_settings() {
             enter)
                 if (( sel == 0 )); then
                     screen_themes
-                else
+                elif (( sel == 1 )); then
                     screen_backend_manager
+                elif (( sel == 2 )); then
+                    if [[ "$(get_config_val "auto_update")" == "true" ]]; then
+                        set_config_val "auto_update" "false"
+                    else
+                        set_config_val "auto_update" "true"
+                    fi
                 fi
                 ;;
             q|esc) return ;;
@@ -1511,15 +2198,29 @@ screen_results() {
             if (( idx < n )); then
                 local pname="${R_NAMES[$idx]}"
                 local pbk="${R_BACKS[$idx]}"
+                local inst_suffix=""
+                local inst_len=0
+                if is_installed "$pname" "$pbk"; then
+                    inst_suffix=" (Installed)"
+                    inst_len=12
+                fi
                 local tag_len=$(( ${#pbk} + 2 ))
-                local name_max=$(( left_w - tag_len - 8 ))
+                local name_max=$(( left_w - tag_len - inst_len - 8 ))
                 [[ ${#pname} -gt $name_max ]] && pname="${pname:0:$((name_max - 2))}.."
 
                 if (( idx == sel )); then
-                    put "$ri" $((start_c + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${pname}${C_R}${C_BG}"
+                    if [[ -n "$inst_suffix" ]]; then
+                        put "$ri" $((start_c + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${pname}${C_R}${C_BG}${C_OK}${inst_suffix}${C_R}${C_BG}"
+                    else
+                        put "$ri" $((start_c + 2)) "${C_BG} ${C_P}▸${C_R}${C_BG} ${C_B}${pname}${C_R}${C_BG}"
+                    fi
                     put "$ri" $((start_c + left_w - tag_len - 3)) "${C_BG}${C_S}[${pbk}]${C_R}"
                 else
-                    put "$ri" $((start_c + 2)) "   ${C_T}${pname}${C_R}"
+                    if [[ -n "$inst_suffix" ]]; then
+                        put "$ri" $((start_c + 2)) "   ${C_T}${pname}${C_R}${C_OK}${inst_suffix}${C_R}"
+                    else
+                        put "$ri" $((start_c + 2)) "   ${C_T}${pname}${C_R}"
+                    fi
                     put "$ri" $((start_c + left_w - tag_len - 3)) "${C_M}[${pbk}]${C_R}"
                 fi
             fi
@@ -1715,6 +2416,7 @@ show_help() {
     echo -e "    ${C_A}mika logs${C_R}                 ${C_M}View recent installation logs${C_R}"
     echo -e "    ${C_A}mika github${C_R} ${C_T}<user/repo>${C_R}   ${C_M}Install from GitHub release${C_R}"
     echo -e "    ${C_A}mika theme${C_R} ${C_T}<name>${C_R}         ${C_M}Switch theme color scheme${C_R}"
+    echo -e "    ${C_A}mika upgrade-silent${C_R}       ${C_M}Run silent system upgrade (cron)${C_R}"
     echo -e "    ${C_A}mika -h${C_R}                   ${C_M}Show this help${C_R}"
     echo -e ""
     echo -e "  ${C_B}Themes:${C_R} ${C_M}sakura nord catppuccin dracula gruvbox tokyonight rosepine minimal${C_R}"
@@ -1728,6 +2430,28 @@ show_help() {
 main() {
     check_mika_lock "$@"
     check_apt_lock
+
+    if [[ "$(get_config_val "auto_update")" == "true" ]]; then
+        (
+            json=$(curl -sL "https://api.github.com/repos/local-over/mika/releases/latest" 2>/dev/null)
+            tag=$(echo "$json" | grep '"tag_name"' | head -1 | sed 's/.*"\(v\?[^"]*\)".*/\1/')
+            clean_tag="${tag#v}"
+            if [[ -n "$clean_tag" && "$clean_tag" != "$VERSION" ]]; then
+                dl_url=$(echo "$json" | grep -E '"(name|browser_download_url)"' | paste - - | grep -E '"name"\s*:\s*"mika"' | sed 's/.*"browser_download_url"\s*:\s*"\([^"]*\)".*/\1/')
+                [[ -z "$dl_url" ]] && dl_url="https://github.com/local-over/mika/releases/latest/download/mika"
+                dest="$HOME/.local/bin/mika"
+                mkdir -p "$(dirname "$dest")" 2>/dev/null
+                tmp_dl=$(mktemp)
+                if curl -sL "$dl_url" -o "$tmp_dl"; then
+                    chmod +x "$tmp_dl"
+                    mv "$tmp_dl" "$dest"
+                else
+                    rm -f "$tmp_dl"
+                fi
+            fi
+        ) &>/dev/null &
+    fi
+
     load_saved_theme
     detect_backends
 
@@ -1796,6 +2520,30 @@ main() {
             else
                 enter_alt; screen_themes; leave_alt
             fi
+            ;;
+        upgrade-silent)
+            sync_exceptions
+            local excs=()
+            if [[ -f "$MIKA_EXCEPTIONS" ]]; then
+                mapfile -t excs < <(load_exceptions)
+            fi
+            local pacman_ignore=""
+            if [[ ${#excs[@]} -gt 0 ]]; then
+                local comma_list
+                comma_list=$(IFS=,; echo "${excs[*]}")
+                pacman_ignore=" --ignore $comma_list"
+            fi
+            
+            for bk in "${BACKENDS[@]}"; do
+                case "$bk" in
+                    apt)     sudo apt update -y &>/dev/null && sudo apt upgrade -y &>/dev/null ;;
+                    pacman)  sudo pacman -Syu --noconfirm$pacman_ignore &>/dev/null ;;
+                    yay)     yay -Syu --noconfirm$pacman_ignore &>/dev/null ;;
+                    snap)    sudo snap refresh &>/dev/null ;;
+                    flatpak) flatpak update -y &>/dev/null ;;
+                esac
+            done
+            exit 0
             ;;
         *)
             quick_mode "$@"
